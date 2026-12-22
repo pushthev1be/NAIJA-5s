@@ -329,6 +329,20 @@ export function sndGoal() {
 }
 
 // ── NET BOOM — power shot / fireball goal ────────────────────────────────────
+/** The ball running into the net: a soft swish, longer and fuller the harder it hits. */
+export function sndNet(hard) {
+  const t = AC().currentTime;
+  noise(0.10 + hard * 0.10, 0.16 + hard * 0.34, 2600, 0.7, t);
+  noise(0.28 + hard * 0.30, 0.07 + hard * 0.16, 5200, 0.6, t + 0.03);
+}
+export function sndWoodwork(speed) {
+  const ctx = AC(), t = ctx.currentTime, loud = Math.min(1, speed / 9);
+  [[590, 0.42, 0.34], [1480, 0.20, 0.22], [2710, 0.10, 0.12]].forEach(([f, v, d]) => {
+    const o = ctx.createOscillator(), g = ctx.createGain(); o.connect(g); g.connect(ctx.destination);
+    o.frequency.value = f; g.gain.setValueAtTime(v * loud, t); g.gain.exponentialRampToValueAtTime(0.0001, t + d); o.start(t); o.stop(t + d + 0.02);
+  });
+  noise(0.04, 0.4 * loud, 1800, 1.5, t);
+}
 export function sndNetBoom() {
   const ctx = AC(), t = ctx.currentTime;
 
@@ -353,4 +367,10 @@ export function sndNetBoom() {
   net.start(t); net.stop(t + 0.30);
 
   setTimeout(() => sndGoal(), 125);
+}
+
+/** Club pages: three notes up when people like it, two down when they do not. */
+export function sndMood(up) {
+  const t = AC().currentTime;
+  (up ? [523, 659, 784] : [330, 247]).forEach((f, i) => osc(f, 'triangle', 0.16, 0.2, t + 0.3 + i * 0.09));
 }

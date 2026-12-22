@@ -11,6 +11,9 @@ export const CANVAS = {
   logicalHeight: 480,
   // Close camera zoom. Rounded so one art pixel is always a whole number of screen pixels.
   retroZoom:     1.5,
+  // Camera views the player can pick (× normal size; 0 = the whole pitch). The camera button steps through them.
+  views: [['CLOSE', 1.4], ['NORMAL', 1], ['FAR', 0.72], ['PITCH', 0]],
+  farPhone: 1.3,          // phones: FAR is this much closer than the whole pitch
   sceneHeight:   200,     // cutscene height in art pixels (smaller = chunkier)
 
   // The camera leads the play, catches up faster the further behind it is, and moves in and out.
@@ -21,7 +24,11 @@ export const CANVAS = {
     ease: 0.035,                    // how quickly it zooms
     zoom: { flight: 0.84, keeper: 0.90, sprint: 0.92, box: 1.10, shot: 1.18, goal: 1.32, kickoff: 1.06 },   // × normal size
   },
-  bounds: { x0: -72, y0: -100, x1: 1168, y1: 666 },   // the camera stays inside this on desktop (pitch + 100 px)
+  // The pitch leans inwards like a TV camera high in the main stand: far rows narrower, near rows wider.
+  // Only the picture leans; play itself is on a flat pitch.
+  lean: 0.00065,
+  // How far the desktop camera goes: this many px of run-off past the goal line, so the goal sits about a fifth in from the edge
+  bounds: { past: 140, y0: -100, y1: 666 },
   // Phones: play is kept in the part of the screen between the thumbs (fractions of the screen).
   touchView: { left: 0.29, right: 0.78, bottom: 0.80, focusX: 0.53, focusY: 0.45 },
 };
@@ -32,7 +39,7 @@ export const PITCH = {
   w: 1040, h: 520,     // clear touchlines, corner stands and coach area
 
   goalHeight:  100,    // mouth height (each goal)
-  goalDepth:    18,    // how deep the net extends behind the line
+  goalDepth:    43,    // how deep the net extends behind the line
 
   penaltyBoxW: 140,
   penaltyBoxH: 216,
@@ -41,6 +48,31 @@ export const PITCH = {
   // Derived — computed once at startup in game.js
   get midX() { return this.x + this.w / 2; },
   get midY() { return this.y + this.h / 2; },
+};
+
+// ── GOAL FRAME & NET ─────────────────────────────────────────────────────────
+export const NET = {
+  bar: 48,             // crossbar height, about 1.4 players
+  roofDepth: 36, roofBack: 45,   // the roof runs back this far, then the net slopes down to the pegs
+  mesh: 4,             // px between knots
+  pull: 0.30,          // how hard knots tug their neighbours: higher = faster ripples
+  hold: 0.010,         // how hard the net returns to its shape
+  drag: 0.955,         // ripple left after each frame
+  stiff: 0.16,         // push on the ball per px of bulge: lower = deeper bulges
+  rebound: 0.06,       // share of that push when the ball comes back out
+  grip: 0.86,          // sideways speed kept per frame while the ball is in the string
+  pocket: 8,           // px of net around the ball that moves with it
+  maxBulge: 17,
+  ball: 2.5,
+  slow: { frames: 34, factor: 0.38 },   // slow motion as the ball hits the net
+};
+// Where shots are aimed: height at the goal line in px (the bar is at 48)
+export const SHOT_HEIGHT = {
+  charge: [3, 38],                                // player: quick tap to full power
+  ai: [[0.50, 2, 7], [0.36, 9, 24], [0.14, 27, 42]],   // [chance, from, to]
+  error: 0.55,                                    // up/down miss, as a share of the sideways miss
+  woodwork: 3.2,                                  // px either side of a post or the bar that hits it
+  bounce: 0.62,
 };
 
 // ── PHYSICS ───────────────────────────────────────────────────────────────────
@@ -102,7 +134,7 @@ export const RULES = {
   matchDuration: 180,
 
   // Milliseconds to pause after a goal before resetting to kickoff.
-  goalResetDelay: 2400,
+  goalResetDelay: 3000,
 
   // The team that concedes kicks off (standard 5-aside rule).
   // Set false to always have the same team kick off.
@@ -186,12 +218,18 @@ export const MOVEMENT = {
 // ── POWER & KICKING ───────────────────────────────────────────────────────────
 export const POWER = {
   // ── Charge shot (human player) ────────────────────────────────────────────
+  // Green strip on the power bar: narrow, but it sends the ball straight and hard, and works from distance
+  drive: {
+    at: 0.80, pace: 1.00, farPace: 0.24, spread: 0.55, corner: 0.26,
+    height: [9, 24],       // px at the goal line: close range, long range
+    beats: [0.30, 0.42],   // chance of beating an equally rated keeper: close range, long range
+  },
   charge: {
     // Frames to go from 0 → 1 charge. Lower = quicker full charge.
     chargeTime: 34,
 
     // Ball velocity at min/max charge.
-    minVelocity: 4.0,
+    minVelocity: 5.6,
     maxVelocity: 9.5,
 
     // Ball starting height (z) at min/max charge.
@@ -506,6 +544,17 @@ export const ACTS = {
   pass:       { frames: 20, hit: 10, slow: 0.75 },
   longpass:   { frames: 28, hit: 14, slow: 0.50 },
   bouncepass: { frames: 20, hit: 10, slow: 0.65 },
+  // Picked for you when you pass (see passStyle). turn: which way the body faces, in radians off the pass. reach: px the ball sits in front of him.
+  dragpass:   { frames: 26, hit: 14, slow: 0.35, reach: [[0, 12], [0.30, 7], [0.42, 1], [0.54, 8]] },
+  outpass:    { frames: 16, hit: 7,  slow: 0.90 },
+  backheel:   { frames: 18, hit: 8,  slow: 0.60, turn: Math.PI, reach: [[0, 9], [0.26, 4], [0.46, -4]] },
+  dummy:      { frames: 22, hit: 11, slow: 0.60 },
+  // Ball in the air: z is the height band the foot or head can meet it in. after: running speed once it is struck.
+  header:     { frames: 26, hit: 11, slow: 0.80, after: 0.5, z: [15, 36] },
+  volley:     { frames: 24, hit: 10, slow: 0.70, after: 0.5, z: [3, 17] },
+  scissors:   { frames: 38, hit: 16, slow: 0.60, after: 0, z: [11, 36], turn: Math.PI },
+  strike:     { frames: 16, hit: 7,  slow: 0.80 },
+  dink:       { frames: 22, hit: 9,  slow: 0.70, after: 0.5 },
   gkcatch:    { frames: 22, path: [[0, 13, 20], [0.4, 12, 22], [0.7, 7, 19], [1, 10, 22]] },
   gkscoop:    { frames: 30, path: [[0, 11, 2], [0.32, 10, 2], [0.62, 8, 10], [1, 10, 22]] },
   gkroll:     { frames: 34, hit: 19, path: [[0, 10, 22], [0.3, -10, 11], [0.56, 9, 1]] },
@@ -514,6 +563,22 @@ export const ACTS = {
   getup:      { frames: 26 },
 };
 // Your PASS button: tap = along the ground, tap twice = long ball, hold = bounce pass.
+// First-time finishes. power and pace set the speed, height is where it crosses the line, wild and clean are how far it
+// strays with bad and perfect timing, beats is the chance it beats an equally rated keeper when timed perfectly.
+export const FINISH = {   // corner: how close to the post a pushed stick aims, as a share of the mouth
+  header:   { power: 0.30, pace: 0.92, height: [4, 26],  corner: 0.31, wild: 2.6, clean: 0.9, beats: 0.16, call: 'HEADER!' },
+  volley:   { power: 0.52, pace: 0.98, height: [6, 28],  corner: 0.32, wild: 4.2, clean: 0.9, beats: 0.26, call: 'VOLLEY!' },
+  scissors: { power: 0.48, pace: 0.98, height: [8, 32],  corner: 0.31, wild: 4.6, clean: 1.1, beats: 0.30, call: 'OVERHEAD KICK!' },
+  strike:   { power: 0.44, pace: 0.98, height: [3, 18],  corner: 0.32, wild: 3.4, clean: 0.9, beats: 0.14, call: 'FIRST TIME!' },
+};
+export const SHOT_INPUT = {
+  tap: 0.25,         // let go before the bar is this full and it is a tap: tap again for a dink
+  double: 11,        // frames to wait for the second tap
+  sweet: [8, 28],    // press this many frames before meeting the ball for a clean strike
+  late: 34,          // and this much earlier than that it is a scuff
+  placed: 0.42,      // soft shots inside placedRange are side-footed into the corner
+  placedRange: 170,
+};
 export const PASS_INPUT = {
   hold: 14,          // frames held before a pass becomes a bounce pass
   late: 20,          // a second tap still counts this many frames after the first
@@ -525,7 +590,10 @@ export const MOVES = {
   roll:     { frames: 16, path: [[0, 7, 6], [0.5, 8, 1], [0.8, 7, -5], [1, 7, -5]] },           // turn sharply when nearly still
   dragback: { frames: 20, path: [[0, 11, 1], [0.26, 7, 1], [0.46, 1, 3], [0.68, -4, 3], [1, -11, 0]] },   // pull the stick right back
   knock:    { frames: 20, path: [[0, 7, 0], [0.35, 17, 0], [0.65, 19, 0], [1, 8, 0]] },         // start a sprint into open grass
+  chop:     { frames: 18, cut: 0.48, path: [[0, 8, 3], [0.40, 10, 3], [0.50, 10, 0], [1, 10, 0]] },      // SQUARE + X, or a cut across a defender
   cooldown: 38, stamina: 4,
+  skillBonus: 0.18, sweet: [16, 42],   // SQUARE + X with a defender this near: better odds of losing him
+  spam: 0.5,                           // odds are cut by this when the last move was only just done
   foeRange: 56,        // px: how close a defender must be to be worth beating
   beatBase: 0.45,      // chance a move leaves that defender wrong-footed when ratings are level
   beatPerPoint: 0.04,  // per point of SPEED over their TACKLING
@@ -535,12 +603,15 @@ export const MOVES = {
 };
 
 export const BALANCE = {
+  // Kick-off line-up, px from the halfway line: forwards at `front`, defenders at `back`, the pass back goes `passBack` behind the ball
+  kickoff: { front: 96, back: 330, spread: 1.12, circle: 84, passBack: 104, passSide: 16, pace: 4.6 },
   // ── What a player's 1-10 ratings do ───────────────────────────────────────
   // effect: [rating, value at 1, value at 10]. Straight line in between.
   ratings: {
     pace:       ['spd', 0.88, 1.14],  // × running speed, human and AI
     shotPower:  ['sho', 0.90, 1.14],  // × ball speed on a shot
     spread:     ['sho', 1.90, 0.45],  // × how far a shot can stray
+    driveWidth: ['sho', 0.11, 0.22],  // width of the green long-shot strip (1 = the whole normal bar)
     barSpeed:   ['sho', 1.25, 0.75],  // × power bar speed (slower = easier to time)
     aiShot:     ['sho', 0.60, 1.06],  // × AI finishing power
     passError:  ['pas', 0.17, 0.015], // radians a pass can stray
@@ -549,10 +620,11 @@ export const BALANCE = {
     reach:      ['tac', 0.84, 1.20],  // × tackle range
     recovery:   ['tac', 1.25, 0.70],  // × time lost after a missed tackle
     stamina:    ['sta', -0.15, 0.30], // slower drain, faster recovery
-    react:      ['gk', 22, 10],        // frames before a keeper moves for a shot (about 0.35 s to 0.15 s)
-    diveSpeed:  ['gk', 2.3, 3.3],     // px per frame through the air
-    diveReach:  ['gk', 35, 53],       // px from where he stands to his fingertips
-    readError:  ['gk', 26, 7],        // px a keeper can misjudge a shot by
+    react:      ['gk', 27, 10],        // frames before a keeper moves for a shot (about 0.35 s to 0.15 s)
+    diveSpeed:  ['gk', 2.5, 3.9],     // px per frame through the air
+    diveReach:  ['gk', 32, 53],       // px from where he stands to his fingertips
+    readError:  ['gk', 40, 7],        // px a keeper can misjudge a shot by
+    strongHand: ['gk', 0.42, 0.97],   // chance a diving hand keeps the ball out instead of it going in off him
     hands:      ['gk', -0.18, 0.22],  // added to the chance of holding on to a shot
   },
   fireballRating: 8,                  // SHOOTING needed for the fireball
@@ -620,14 +692,20 @@ export const BALANCE = {
     holdFrames:      42,    // a keeper looks up this long before giving the ball
     holdMax:        110,
     fireballBeats:  0.75,   // chance a fireball beats an equally rated keeper
-    curveBeats:     0.42,   // same for a curve shot
+    curveBeats:     0.32,   // same for a curve shot
     duelPerPoint:   0.05,   // per point of shooting above the keeper's reflexes
     shotSpeed:      2.2,    // a ball coming at goal faster than this is a shot
     shuffle:        1.25,   // side-step speed along the line, px per frame
     rush:           2.0,    // coming off the line for a loose ball
     arm:              22,   // px from the body to the fingertips at full stretch
     standReach:       12,   // px either side he covers without diving
-    lateOnBeaten:      8,   // extra frames of delay on a shot that beats him
+    cover:            22,   // px outside the posts he still goes for
+    flinch:            2,   // frames before he can move at all
+    lateShort:      0.55,   // reach lost when he had no time to react
+    lateHands:      0.35,   // and the chance of holding it
+    wrongWay:       0.30,   // a curl that beats him sends him the wrong way this often
+    beatenDown:       16,   // extra frames on the floor after being beaten
+    longBeats:      0.16,   // chance a computer long shot beats an equally rated keeper
     down: [30, 14],         // frames on the ground after a dive (weakest, best)
     holdStand:      1.20,   // chance of a clean catch standing up, before the shot's pace is taken off
     holdDive:       0.82,   // same when diving

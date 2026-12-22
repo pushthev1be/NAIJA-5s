@@ -12,10 +12,13 @@ export const ECON = {
   income: fans => 1 + (fans >= 35) + (fans >= 70),            // cowries per match
   facility: { stadium: [8, 14, 22, 32, 45], training: [4, 8, 14, 22, 32], rehab: [4, 8, 14, 22, 32] },
   coachCost: s => 6 + Math.round(s * 5), wage: s => Math.round(s * s * 1.2) + 1, fee: s => Math.max(2, Math.round(s * 2)),
+  value: s => Math.round(s * s * .7) + 1, quickSale: .5, bid: [.7, 1.15], bidChance: .3,   // transfers between clubs
+  windows: [[0, 2], [7, 8]],                                                                // first and last week of each transfer window
   meeting: m => m < 20 ? 6 : m < 40 ? 5 : m < 60 ? 4 : m < 80 ? 3 : 2,
   prize: { champion: 10, league: 5, target: 3 }, tips: 6, picks: 3,
 };
-const SAVE = 'naija5s-career-v2', OLD = 'naija5s-career-v1', REGULAR = 14;
+export const SAVE = 'naija5s-career-v2';
+const OLD = 'naija5s-career-v1', REGULAR = 14;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), pick = a => a[Math.random() * a.length | 0], ri = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
 const GRP = r => r === 'gk' ? 'GK' : /b$/.test(r) ? 'DEF' : /cm$/.test(r) ? 'MID' : 'FWD';
 const ATTR = [['spd', 'SPEED'], ['sho', 'SHOOTING'], ['pas', 'PASSING'], ['tac', 'TACKLING'], ['sta', 'STAMINA']];
@@ -97,6 +100,21 @@ function makePlayer(st, role, o = {}) {
 }
 const makeCoach = (level, trait) => ({ name: pick(NAMES), who: ri(0, 6), level, trait, morale: 70, years: 2 });
 const newMarket = () => ['gk', 'cb', 'cb', 'cm', 'cm', 'st', 'lw', pick(['lb', 'rb']), 'rw', 'st'].map(r => makePlayer(pick([1.5, 2, 2, 2.5, 2.5, 3, 3, 3.5, 4]), r));
+/** Transfer windows: rival clubs only buy and sell while one is open. Free agents and coaches can sign any week. */
+const windowNow = () => { const w = !S.over && !S.trial && ECON.windows.find(([a, b]) => S.week >= a && S.week <= b); return w ? w[1] - S.week + 1 : 0; };   // weeks left, 0 = shut
+const windowNext = () => ECON.windows.find(([a]) => a > S.week)?.[0];
+const newListed = () => ['cb', 'st', 'cm', 'lw', 'gk', 'cb', 'cm', 'rw', 'lb', 'st'].map(r => { const st = pick([2.5, 3, 3, 3.5, 3.5, 4, 4.5]);
+  return makePlayer(st, r, { age: ri(18, 27), pot: st + pick([.5, 1, 1, 1.5]), club: pick(ALL_TEAMS.map((_, i) => i).filter(i => i !== S.team)) }); });
+const listed = () => S.listed ??= newListed();
+const feeFor = p => p.club != null ? ECON.value(stars(p)) : ECON.fee(stars(p));
+const canSell = p => windowNow() > 0 && p.since !== S.season;   // nobody is bought and sold on in the same season
+const signOn = p => { S.market = S.market.filter(q => q !== p); S.listed = S.listed?.filter(q => q !== p); delete p.club; p.since = S.season; S.squad.push(p); };
+const saleFor = p => Math.max(1, Math.round(ECON.value(stars(p)) * ECON.quickSale));
+function rivalBid() {
+  const p = pick(lineup().filter(q => canSell(q) && stars(q) >= 2 && !q.inj)); if (!p) return null;
+  const club = pick(ALL_TEAMS.filter((_, i) => i !== S.team)).name, n = Math.max(2, Math.round(ECON.value(stars(p)) * (ECON.bid[0] + Math.random() * (ECON.bid[1] - ECON.bid[0]))));
+  return { page: 'ask', title: 'TRANSFER BID', q: `${club} OFFER ${n} COWRIES FOR ${p.name}. DO YOU SELL?`, who: p.id, opts: [['SELL', { cow: n, sell: 1 }], ['REFUSE', { pm: -5, fans: 1 }]] };
+}
 const newCoaches = () => {
   const kinds = Object.keys(COACH).sort(() => Math.random() - .5), faces = [0, 1, 2, 3, 4, 5, 6].sort(() => Math.random() - .5);   // four different people, four different styles
   return kinds.slice(0, 4).map((k, i) => ({ ...makeCoach(pick([1.5, 2, 2.5, 3, 3.5, 4]), k), who: faces[i] }));
@@ -113,6 +131,7 @@ function newLeague() {
   S.weeks = [...weeks, ...weeks.map(w => w.map(g => ({ h: g.a, a: g.h })))]; S.week = 0;
 }
 export function begin(teamIdx, old) {
+  eased.clear();
   const prev = localStorage.getItem(SAVE); if (prev) try { localStorage.setItem(SAVE + '-backup', prev); } catch { /* no room */ }
   S = { version: 2, ten: true, team: teamIdx, season: old?.season ?? 1, cowries: ECON.startCowries + (old ? Math.min(20, Math.round(old.credits / 8)) : 0), fans: ECON.startFans, cap: ECON.cap, nextId: 1, train: 1,
     fac: { stadium: 0, training: 0, rehab: 0 }, squad: [], queue: [], hall: [], rec: { goals: {}, best: null } };
@@ -157,6 +176,7 @@ function endWeek() {
   else if (S.week === REGULAR + 1) S.weeks.push([{ h: winner(S.weeks[REGULAR][0]), a: winner(S.weeks[REGULAR][1]) }]);
   else if (S.week === REGULAR + 2) endSeason();
   if (S.week % 3 === 0) { S.market = newMarket(); S.staff = newCoaches(); }
+  if (ECON.windows.some(([a]) => a === S.week)) S.listed = newListed();
 }
 function endSeason() {
   const pos = place(), champ = winner(S.weeks[REGULAR + 1][0]), won = champ === S.team, prizes = [];
@@ -169,7 +189,7 @@ function endSeason() {
   const left = []; S.squad.forEach(p => { p.age++; p.years--; if (p.years <= 0 || p.age > 35) left.push(p); });
   S.squad = S.squad.filter(p => !left.includes(p));
   S.over = { pos, champ, prizes, left: left.map(p => p.name + (p.age > 35 ? ' RETIRED' : ' LEFT')) };
-  for (const k of ['att', 'def']) if (--S.coach[k].years <= 0) S.coach[k] = makeCoach(1, '');
+  for (const k of ['att', 'def']) if (--S.coach[k].years <= 0) { if (S.coach[k].trait) S.over.left.unshift(`COACH ${S.coach[k].name} LEFT`); S.coach[k] = makeCoach(1, ''); }
 }
 function openTrials() {
   const spot = hasCoach('TALENT SPOTTER') ? .5 : 0;
@@ -179,7 +199,7 @@ function openTrials() {
 }
 function nextSeason() {
   S.trial = null; S.season++; S.target = clamp(place() - 1, 1, 4); fillSlots(true);
-  S.squad.forEach(p => { p.cond = 100; p.inj = 0; p.sg = 0; }); S.market = newMarket(); S.staff = newCoaches();
+  S.squad.forEach(p => { p.cond = 100; p.inj = 0; p.sg = 0; }); S.market = newMarket(); S.staff = newCoaches(); S.listed = null;
   newLeague(); save(); go('hub', null, true); toast(`SEASON ${S.season} BEGINS`);
 }
 /** Put a fit player in every slot; the academy covers positions with nobody left. */
@@ -259,23 +279,26 @@ export function finish(us, them, quit) {
   if (cup && us === them) g.pens = Math.random() < .5 ? S.team : opp;
   const res = us > them || g.pens === S.team ? 'w' : us < them || g.pens != null ? 'l' : 'd', before = S.fans;
   S.fans = clamp(Math.round(S.fans + (res === 'w' ? (3 + Math.min(3, us - them)) * (1 + S.fac.stadium * .15) : res === 'd' ? 1 : -Math.min(10, 2 + them - us))), 0, 100);
-  S.form = clamp((S.form ?? 0) + { w: 1, d: 0, l: -1 }[res], -5, 5);
+  const mb = morale(); S.form = clamp((S.form ?? 0) + { w: 1, d: 0, l: -1 }[res], -5, 5);
   const pay = ECON.income(S.fans); addCowries(pay); S.hurt = [];
   const ups = weekly(res), who = Object.entries(goals).map(([id, n]) => { const p = S.squad.find(q => q.id === +id); S.rec.goals[p.name] = (S.rec.goals[p.name] ?? 0) + n; return p.name + (n > 1 ? ` X${n}` : ''); });
   if (res === 'w' && us - them > (S.rec.best?.d ?? 0)) S.rec.best = { d: us - them, t: `${us}-${them} V ${ALL_TEAMS[opp].name}` };
-  S.queue = [{ page: 'report', us, them, opp, res, before, pay, ups, who, hurt: S.hurt, pens: g.pens != null, quit }];
+  S.queue = [{ page: 'report', us, them, opp, res, before, mb, ma: morale(), pay, ups, who, hurt: S.hurt, pens: g.pens != null, quit }];
   if (Math.random() < .75) S.queue.push(ask('PRESS INTERVIEW', pick(PRESS[res])));
   if (Math.random() < .4) S.queue.push(ask('DILEMMA', pick(DILEMMAS)));
-  endWeek(); S.flow = [...S.queue.map(x => x.page === 'report' ? 'REPORT' : x.title === 'DILEMMA' ? 'DILEMMA' : 'PRESS'), S.over ? 'SEASON REVIEW' : 'NEXT WEEK']; save(); go('queue', null, true);
+  endWeek(); const bid = Math.random() < ECON.bidChance && rivalBid(); if (bid) S.queue.push(bid);
+  S.flow = [...S.queue.map(x => x.page === 'report' ? 'REPORT' : x.title === 'TRANSFER BID' ? 'BID' : x.title === 'DILEMMA' ? 'DILEMMA' : 'PRESS'), S.over ? 'SEASON REVIEW' : 'NEXT WEEK']; save(); go('queue', null, true);
 }
 const ask = (title, [q, a, b]) => { const p = pick(lineup()); return { page: 'ask', title, q: q.replace('{P}', p.name), who: p.id, opts: [a, b] }; };
 function apply(fx, id) {
   const p = S.squad.find(q => q.id === id), xi = lineup();
   if (fx.pm && p) mood(p, fx.pm); if (fx.tm) S.squad.forEach(q => mood(q, fx.tm)); if (fx.fans) S.fans = clamp(S.fans + fx.fans, 0, 100); if (fx.cow) addCowries(fx.cow);
   if (fx.cm) for (const c of Object.values(S.coach)) c.morale = clamp(c.morale + fx.cm, 0, 100);
+  if (fx.sell && p) { S.squad = S.squad.filter(q => q !== p); fillSlots(true); }
   if (fx.cond) xi.forEach(q => { q.cond = clamp(q.cond + fx.cond, 5, 100); }); if (fx.xp && p) p.xp = clamp(p.xp + fx.xp, 0, 99);
 }
-const nextInQueue = () => { S.queue.shift(); save(); S.queue.length ? go('queue', null, true) : S.over ? go('season', null, true) : go('hub', null, true); };
+const advance = () => S.queue.length ? go('queue', null, true) : S.over ? go('season', null, true) : go('hub', null, true);
+const nextInQueue = () => { S.queue.shift(); save(); advance(); };
 
 // ── PIXEL UI KIT ──────────────────────────────────────────────────────────────
 const W = 400, H = 240, cvs = document.createElement('canvas'), g = cvs.getContext('2d'); cvs.width = W; cvs.height = H;
@@ -311,7 +334,7 @@ const cowrie = (x, y) => mapArt(COWRIE, x, y, { '#': '#4a2c12', w: '#fff3d6', s:
 const STAR = ['...#...', '..###..', '#######', '.#####.', '.##.##.'];
 function starRow(cx, y, n, col = '#ffe14a', max) { const k = Math.ceil(max ?? n); let x = Math.round(cx - k * 4); for (let i = 0; i < k; i++, x += 8) { mapArt(STAR, x, y, { '#': i < n ? '#10131c' : '#2b3338' }); const h = n - i; if (h > 0) mapArt(STAR.map(r => h >= 1 ? r : r.slice(0, 4)), x, y, { '#': col }); } }
 function face(x, y, m) {
-  const c = m >= 80 ? '#6cf04e' : m >= 60 ? '#ffe14a' : m >= 40 ? '#ffb02e' : m >= 20 ? '#ff6a3a' : '#4fc3ff';
+  const c = faceHue(m);
   R(x + 1, y, 8, 10, '#10131c'); R(x, y + 1, 10, 8, '#10131c'); R(x + 1, y + 1, 8, 8, c); R(x + 3, y + 3, 1, 2, '#10131c'); R(x + 6, y + 3, 1, 2, '#10131c');
   if (m >= 60) { R(x + 3, y + 7, 4, 1, '#10131c'); R(x + 2, y + 6, 1, 1, '#10131c'); R(x + 7, y + 6, 1, 1, '#10131c'); } else if (m >= 40) R(x + 3, y + 7, 4, 1, '#10131c'); else { R(x + 3, y + 6, 4, 1, '#10131c'); R(x + 2, y + 7, 1, 1, '#10131c'); R(x + 7, y + 7, 1, 1, '#10131c'); }
 }
@@ -323,7 +346,7 @@ export const open = () => page === 'title' || page === 'pause';
 const pageName = () => page;
 export { pageName as page };
 const toast = m => { note = { m, until: tick + 150 }; };
-function go(p, a, root) { if (root) trail = []; else trail.push([page, arg, list]); page = p; arg = a; list = 0; focus = ''; sure = ''; }
+function go(p, a, root) { scene = null; if (root) trail = []; else trail.push([page, arg, list]); page = p; arg = a; list = 0; focus = ''; sure = ''; }
 function back() { const p = trail.pop(); if (p) { [page, arg, list] = p; focus = ''; sure = ''; } }
 const hit = (id, x, y, w, h, fn) => { if (fn) hits.push({ id, x, y, w, h, fn }); return focus === id; };
 function btn(id, x, y, w, h, label, fn, on) {
@@ -332,7 +355,7 @@ function btn(id, x, y, w, h, label, fn, on) {
 }
 function price(x, y, n) { t(n, x, y + 1, C.white, 'r'); cowrie(x + 3, y); }
 function head(title, right) {
-  if (!FRONT.has(page) || arg?.career) { frame(6, 7, 44, 15, C.bg); price(33, 10, S.cowries); } if (right) { frame(350, 7, 44, 15, C.bg); t(right, 372, 11); }
+  if (!FRONT.has(page) || arg?.career) { const h = hot('cow'); frame(6, 7, 44, 15, C.bg, h && tick % 10 < 5 ? C.gold : C.white); price(33, 10, Math.round(glide('cow', S.cowries, 28, 26))); } if (right) { frame(350, 7, 44, 15, C.bg); t(right, 372, 11); }
   const w = title.length * 16; RETRO.text(g, title, W / 2, 7, '#fffdf2', { size: 2, out: '#04321d' });
   for (const s of [-1, 1]) for (let i = 0; i < 2; i++) { const x = W / 2 + s * (w / 2 + 10 + i * 10) - 3; if (x > 54 && x < 338) mapArt(STAR, x, 14, { '#': i ? C.gold : C.white }); }
 }
@@ -342,30 +365,134 @@ function portrait(p, x, y, w, h, shirt = team().colors, dx = 0) {
 }
 const CW = 58, CH = 74;
 function card(p, x, y, fn, foot, colors) {
-  const f = hit('c' + p.id, x, y, CW, CH, fn), up = p.pts > 0 && !p.hidden;
-  frame(x, y, CW, CH, C.grey, f ? C.gold : up && tick % 40 < 20 ? C.green : C.white); R(x + 2, y + 2, CW - 4, 38, POS[p.grp]); R(x + 2, y + 2, CW - 4, 12, 'rgba(255,255,255,.16)');
-  portrait(p, x + 2, y + 2, CW - 4, 38, colors, 2); R(x + 2, y + 40, CW - 4, 1, '#10131c'); t({ GK: 'GK', DEF: 'DF', MID: 'MF', FWD: 'FW' }[p.grp], x + 5, y + 5, C.white, 'l'); face(x + CW - 14, y + 4, p.morale);
-  if (p.inj) { R(x + 4, y + 26, 10, 10, '#fff'); R(x + 8, y + 27, 2, 8, '#e0342b'); R(x + 5, y + 30, 8, 2, '#e0342b'); } else if (p.years === 1 && foot == null) t('!', x + 7, y + 28, C.red);
+  const f = hit('c' + p.id, x, y, CW, CH, fn), need = own(p) && foot == null ? needOf(p) : null, up = need && marks;
+  if (up) { const b = tick % 36 < 18; R(x - 3, y - 3, CW + 6, CH + 6, b ? need[2] : '#10131c'); R(x - 2, y - 2, CW + 4, CH + 4, '#10131c'); }
+  frame(x, y, CW, CH, C.grey, f ? C.gold : up ? need[2] : C.white); R(x + 2, y + 2, CW - 4, 38, POS[p.grp]); R(x + 2, y + 2, CW - 4, 12, 'rgba(255,255,255,.16)');
+  portrait(p, x + 2, y + 2, CW - 4, 38, colors, 2); R(x + 2, y + 40, CW - 4, 1, '#10131c'); t({ GK: 'GK', DEF: 'DF', MID: 'MF', FWD: 'FW' }[p.grp], x + 5, y + 5, C.white, 'l'); face(x + CW - 14, y + 4, foot == null ? glide('m' + p.id, p.morale) : p.morale);
+  if (p.inj) { R(x + 4, y + 26, 10, 10, '#fff'); R(x + 8, y + 27, 2, 8, '#e0342b'); R(x + 5, y + 30, 8, 2, '#e0342b'); }
   t(p.name.slice(0, 9), x + CW / 2, y + 44); starRow(x + CW / 2, y + 54, stars(p));
-  if (up) t('+' + p.pts, x + CW - 9, y + 28, C.green);
-  if (foot != null) t(foot, x + CW / 2, y + 63); else bar(x + 4, y + 65, CW - 8, 6, p.cond / 100, p.cond < 60 ? C.red : C.green);
+  if (foot != null) t(foot, x + CW / 2 - (p.club != null ? 6 : 0), y + 63), p.club != null && cowrie(x + CW - 17, y + 62); else bar(x + 4, y + 65, CW - 8, 6, p.cond / 100, p.cond < 60 ? C.red : C.green);
+  if (up) { R(x + 2, y + 29, CW - 4, 12, '#10131c'); R(x + 2, y + 30, CW - 4, 10, need[2]); t(need[0] === 'pts' ? `UP +${p.pts}` : need[1], x + CW / 2, y + 32, need[3] === '#10131c' ? C.edge : need[3]); }
+  else if (marks && !f) R(x, y, CW, CH, 'rgba(4,40,24,.55)');   // nothing to do here, so it steps back
 }
+const own = p => !p.hidden && S.squad.includes(p); let marks = false;
 const FREE = () => ({ ...team().colors, shirt: '#8d959b', gkShirt: '#8d959b', shorts: '#fffdf2' });   // unsigned players wear grey
 function grid(all, fn, foot, colors, y = 36) {
   const pages = Math.max(1, Math.ceil(all.length / 10)); list = clamp(list, 0, pages - 1);
-  all.slice(list * 10, list * 10 + 10).forEach((p, i) => card(p, 38 + (i % 5) * 66, y + (i / 5 | 0) * 80, () => fn(p), foot?.(p), colors));
+  const show = all.slice(list * 10, list * 10 + 10); marks = !foot && show.some(needOf);
+  show.forEach((p, i) => card(p, 38 + (i % 5) * 66, y + (i / 5 | 0) * 80, () => fn(p), foot?.(p), p.club != null ? ALL_TEAMS[p.club].colors : colors)); marks = false;
   if (pages > 1) { if (list) btn('prev', 8, 100, 20, 28, '<', () => { list--; focus = ''; }); if (list < pages - 1) btn('next', 372, 100, 20, 28, '>', () => { list++; focus = ''; }); }
 }
-const capBar = (x, w) => { box(x, 206, w, 25, `WAGE CAP ${payroll()}M/${S.cap}M`); bar(x + 6, 214, w - 12, 11, payroll() / S.cap, payroll() > S.cap ? C.red : C.gold); };
+const capBar = (x, w) => { const pay = glide('pay', payroll()), cap = glide('cap', S.cap, x + w - 20, 200, 'M'); box(x, 206, w, 25, `WAGE CAP ${Math.round(pay)}M/${Math.round(cap)}M`); bar(x + 6, 214, w - 12, 11, pay / cap, payroll() > S.cap ? C.red : C.gold); };
+const BEST = { GK: 'sho', DEF: 'tac', MID: 'pas', FWD: 'sho' };
+/** Pay for something that people react to. */
+const deal = (n, label, fn, o, first) => S.cowries >= n ? () => { first?.(); moment(label, () => { addCowries(-n); fn(); }, o()); } : null;
 const buy = (n, fn) => S.cowries >= n ? () => { addCowries(-n); fn(); save(); } : null;
 function effectBox(fx, x, y, w) {
   const L = Object.entries(fx); box(x, y, w, 14 + L.length * 11, 'EFFECT');
   L.forEach(([k, v], i) => { const Y = y + 8 + i * 11, col = v > 0 ? C.green : C.red, up = v > 0 ? '+' : '';
     if (k === 'cow') { t(up + v, x + w / 2 - 3, Y + 1, col, 'r'); cowrie(x + w / 2 + 2, Y); }
     else if (k === 'pm' || k === 'tm' || k === 'cm') { face(x + 6, Y - 1, v > 0 ? 85 : 25); t({ pm: 'PLAYER', tm: 'TEAM', cm: 'COACH' }[k], x + 20, Y + 1, col, 'l'); }
+    else if (k === 'sell') t('LEAVES CLUB', x + w / 2, Y + 1, C.red);
     else t(`${{ fans: 'FANS', cond: 'FITNESS', xp: 'XP' }[k]} ${up}${v}`, x + w / 2, Y + 1, col); });
 }
 const weekName = w => w === REGULAR ? 'SEMI FINAL' : w === REGULAR + 1 ? 'CUP FINAL' : `WEEK ${w + 1}`;
+
+// ── REACTIONS ─────────────────────────────────────────────────────────────────
+// Numbers glide to their new value, with the change floating off them.
+const still = matchMedia('(prefers-reduced-motion: reduce)'), eased = new Map(); let pops = [], step = 1;
+const pop = (x, y, str, col) => { pops.push({ x, y, str, col, t0: tick, page: page + arg }); };
+/** The value to draw for something that may just have changed. x, y: where the "+5" appears. */
+function glide(key, v, x, y, unit = '') {
+  let e = eased.get(key); if (!e || tick - e.seen > 30 && key !== 'cow') eased.set(key, e = { v, shown: v });
+  if (v !== e.v) { const d = Math.round(v - e.v); if (x != null && d) pop(x, y, (d > 0 ? '+' : '') + d + unit, d > 0 ? '#8dff7a' : '#ff9c8f'); e.v = v; e.hot = tick; }
+  e.shown = still.matches ? v : e.shown + (v - e.shown) * (1 - Math.pow(.9, step)); if (Math.abs(v - e.shown) < .4) e.shown = v; e.seen = tick; return e.shown;
+}
+const hot = (key, n = 45) => tick - (eased.get(key)?.hot ?? -99) < n;
+function drawPops() { pops = pops.filter(p => tick - p.t0 < 55 && p.page === page + arg); pops.forEach(p => { const y = p.y - (still.matches ? 0 : (tick - p.t0) * .3), w = p.str.length * 6 + 5; R(p.x - w / 2, y - 2, w, 11, C.edge); t(p.str, p.x, y, p.col); }); }
+
+const SAY = {
+  up: ['THANK YOU, COACH!', 'WE MOVE!', 'I GO SCORE AGAIN!', 'THIS CLUB GET SENSE!', 'YOU BELIEVE IN ME!'], down: ['AH AH! WHY ME?', 'THIS ONE PAIN ME', 'I NO HAPPY AT ALL', 'NA WA O!', 'IT IS WELL...'],
+  star: ['I DON LEVEL UP!', 'WATCH ME NOW!'], join: ['HAPPY TO BE HERE!', 'MAKE WE WIN AM!'], bye: ['IT IS WELL...', 'I GO MISS UNA'], meh: ['OKAY, COACH', 'NO WAHALA'],
+};
+/** What the reaction compares: everything an interaction can change. */
+const snap = () => ({ fans: S.fans, cow: S.cowries, tm: mean(S.squad, p => p.morale), cm: mean(Object.values(S.coach), c => c.morale), cond: mean(lineup(), p => p.cond), p: new Map(S.squad.map(p => [p.id, { morale: p.morale, xp: p.xp }])) });
+let scene = null;
+/** Do something, then show everyone it touched reacting to it. o: star (player), say, title, build (facility), coach. */
+function moment(label, act, o = {}) {
+  const a = snap(); act(); save(); const b = snap(), p = o.star, was = p && (a.p.get(p.id) ?? { morale: p.morale, xp: p.xp }), now = p && { morale: p.morale, xp: p.xp };
+  const team = lineup().filter(q => q !== p).map(q => ({ p: q, was: a.p.get(q.id)?.morale ?? q.morale, now: q.morale })), all = team.some(q => q.was !== q.now), d = p ? now.morale - was.morale : 0;
+  const M = [], add = (n, x, y, unit, col) => { if (Math.round(x) !== Math.round(y)) M.push({ n, x, y, unit, col }); };
+  if (p) add(p.name.slice(0, 10), was.morale, now.morale, '%', 'face'); if (all) add('TEAM MORALE', a.tm, b.tm, '%', 'face'); add('FANS', a.fans, b.fans, '%', C.gold); add('COACHES', a.cm, b.cm, '%', 'face');
+  add('FITNESS', a.cond, b.cond, '%', C.green); if (p) add('XP', was.xp, now.xp, '', '#7fd4ff');
+  const good = o.good ?? (d || b.tm - a.tm || b.fans - a.fans || b.cm - a.cm || b.cond - a.cond) >= 0;
+  scene = { t0: tick, label, p, was, now, d, team, all, M: M.slice(0, 4), fans: b.fans - a.fans, cm: b.cm - a.cm, cond: b.cond - a.cond, cow: b.cow - a.cow, from: a.cow, good, line: pick(SAY[o.say ?? (d > 0 ? 'up' : d < 0 ? 'down' : 'meh')]), ...o };
+  pops = []; note = null; focus = 'go'; hooks.mood?.(good);
+}
+function bigFace(x, y, m, k) { g.save(); g.translate(Math.round(x), Math.round(y)); g.scale(k, k); face(-5, -5, m); g.restore(); }
+function bubble(x, y, str) { const w = str.length * 6 + 9; x = clamp(x, w / 2 + 4, W - w / 2 - 4); R(x - w / 2, y + 1, w, 13, C.edge); R(x - w / 2 + 1, y, w - 2, 15, C.edge); R(x - w / 2 + 1, y + 1, w - 2, 13, '#fffdf2'); R(x - 3, y + 14, 6, 2, '#fffdf2'); R(x - 1, y + 16, 2, 2, '#fffdf2'); t(str, x, y + 4, C.edge); }
+function drawMoment() {
+  const m = scene, a = tick - m.t0, calm = still.matches, k = clamp((a - 26) / 45, 0, 1), hop = (i, h) => calm ? 0 : Math.abs(Math.sin((tick + i * 7) / 7)) * h, wake = i => a > 22 + i * 4, end = () => { scene = null; focus = ''; m.then?.(); };
+  head(m.title ?? 'REACTION'); R(0, 34, W, 120, '#1b2440');
+  // the stand: fans jump when they like it and sink into their seats when they do not
+  const mine = team().colors; for (let r = 0; r < 4; r++) for (let x = -side - 4 + (r & 1) * 5, i = 0; x < W + side; x += 10, i++) {
+    const h = (i * 7 + r * 13 + i * i) % 11, up = m.fans > 0 && a > 24 ? hop(h * 3 + i, 5) : 0, y = 40 + r * 13 - up + (m.fans < 0 && a > 24 ? 3 : 0);
+    R(x, y + 5, 8, 9, [mine.shirt, '#fffdf2', mine.shorts, mine.shirt, '#d9592b'][h % 5]); R(x + 2, y, 5, 5, ['#6b4226', '#8a5a36', '#4d2f1c'][h % 3]); R(x + 2, y, 5, 2, '#17110f'); if (up > 2) { R(x - 1, y - 1, 2, 6, '#6b4226'); R(x + 7, y - 1, 2, 6, '#6b4226'); }
+  }
+  R(0, 34, W, 58, m.fans ? 'rgba(16,19,44,.25)' : 'rgba(16,19,44,.68)');
+  R(0, 92, W, 11, '#10131c'); for (let x = -side; x < W + side; x += 100) t('NAIJA 5S', x + 50, 94, '#e0a63c'); R(0, 103, W, 5, '#8a5a3f'); R(0, 108, W, 46, '#2f8f3a'); for (let x = -Math.ceil(side / 80) * 80; x < W + side; x += 80) R(x, 108, 40, 46, '#37a043'); R(0, 120, W, 1, '#bfe8a8');
+  if (m.fans && a > 30) bubble(m.p ? 78 : 200, 40, m.fans > 0 ? 'FANS: WE DEY HAPPY!' : 'FANS: BOOOO!');
+  // the team, reacting one after another
+  const spots = m.p || m.build || m.coach ? [22, 54, 86, 118, 150, 250, 282, 314, 346, 378] : m.team.map((_, i) => 200 + (i - (m.team.length - 1) / 2) * 37);
+  m.team.forEach((q, i) => {
+    const d = q.now - q.was, on = wake(i), x = spots[i] ?? 200, up = d > 0 || !d && m.good && m.cond > 0, moved = d || m.cond, y = 136 + (i & 1) * 9;
+    RETRO.ellipse(g, x, y, 8, 2, 'rgba(8,28,10,.4)'); RETRO.sprite(g, 'small', RETRO.playerLook({ name: q.p.name, role: q.p.role, face: q.p.look, team: 'card' }, mine), on && moved ? up ? 'cheer_front' : 'sad_front' : 'idle_front', calm ? 0 : tick / (on && moved && up ? 6 : 14) + i, x, y - (on && moved && up ? hop(i, 5) : 0));
+    if (d) { const s = on ? clamp(1.9 - (a - 22 - i * 4) / 12, 1, 1.9) : 1; bigFace(x, y - 52, on ? q.now : q.was, calm ? 1 : s); if (on && a < 110 + i * 4) R(x - 11, y - 71, 22, 10, '#10131c'), t(d > 0 ? '+' + Math.round(d) : Math.round(d), x, y - 69, d > 0 ? '#8dff7a' : '#ff9c8f'); }
+  });
+  if (m.cm) ['att', 'def'].forEach((s, i) => { const c = S.coach[s], x = i ? 352 : 12, y = 58 - (m.cm > 0 && a > 24 ? hop(i * 9, 4) : 0); frame(x, y, 36, 38, '#9aa3a8'); coachFace(c, x + 2, y + 2, 32, 34); bigFace(x + 18, y - 3, c.morale - m.cm * (1 - k), 1.5); });
+  // whoever it was about, in front
+  if (m.p) {
+    const on = a > 20, joy = m.d > 0 || m.say === 'star' || m.say === 'join', gone = m.say === 'bye', x = gone && !calm ? 200 + Math.max(0, a - 40) * 1.6 : m.say === 'join' && !calm ? 200 - Math.max(0, 40 - a) * 5 : 200, pose = m.say === 'join' && a < 40 ? 'walk_side' : gone && a > 40 ? 'walk_side' : !on ? 'idle_front' : joy ? 'cheer_front' : m.d < 0 || gone ? 'sad_front' : 'clap_front';
+    if (on && joy && !calm) for (let i = 0; i < 12; i++) { const y = 150 - (a * 1.3 + i * 37) % 104, px = x + Math.sin(i * 2.4) * (22 + i * 2); R(px, y, 2, 2, ['#ffe14a', '#8dff7a', '#fffdf2'][i % 3]); }
+    if (on && m.d < 0 && !calm) for (let i = 0; i < 6; i++) R(x - 18 + i * 7, 62 + (a * 2 + i * 23) % 60, 1, 4, '#7fb4ff');
+    RETRO.ellipse(g, x, 151, 17, 3, 'rgba(8,28,10,.5)'); RETRO.sprite(g, 'hero', RETRO.playerLook({ name: m.p.name, role: m.p.role, face: m.p.look, team: 'card' }, mine), pose, calm ? 0 : tick / (joy && on ? 6 : 10), x, 151);
+    if (m.d) bigFace(x + 32, 74, m.was.morale + m.d * k, calm ? 2 : 2 + Math.max(0, .8 - Math.abs(a - 40) / 25)); if (a > 34 && !gone || gone && a < 80) bubble(x + 74, 42, m.line);
+    if (m.stars) starRow(x, 40, a > 30 ? m.stars[1] : m.stars[0], '#ffe14a', Math.max(...m.stars));
+  }
+  if (m.coach) { const y = 66 - (a > 20 ? hop(0, 4) : 0); frame(178, y, 44, 48, '#9aa3a8', C.gold); coachFace(m.coach, 180, y + 2, 40, 44); starRow(200, 122, m.coach.level); if (a > 30) bubble(200, 42, 'LET US WORK!'); }
+  if (m.build) {   // dust and hammering, then the new building
+    const done = a > 48; g.save(); g.translate(200 - 57 + (!done && !calm ? Math.sin(a * 2) : 0), 46); g.scale(3, 3); drawFacility(m.build, 0, 0, S.fac[m.build] - (done ? 0 : 1)); g.restore();
+    if (!calm && a < 66) for (let i = 0; i < 26; i++) { const q = (a * 1.7 + i * 11) % 46, x = 200 + Math.sin(i * 5.1) * (40 + q), sz = 9 - q / 6; R(x, 144 - q * 1.2 - i % 5 * 8, sz, sz, ['#d8cbb0', '#bfae8e', '#efe6d2'][i % 3]); }
+    if (done) bubble(200, 38, `LEVEL ${S.fac[m.build]}!`);
+  }
+  if (m.cow) { const n = Math.min(12, Math.abs(m.cow)); for (let i = 0; i < n; i++) { const q = clamp((a - 14 - i * 4) / 22, 0, 1), e = q * q; if (q > 0 && q < 1 && !calm) { const [x0, y0, x1, y1] = m.cow > 0 ? [196, 100, 30, 10] : [30, 10, 196, 100]; cowrie(x0 + (x1 - x0) * e, y0 + (y1 - y0) * e - Math.sin(q * 3.1) * 20); } } }
+  R(0, 154, W, 1, C.edge); frame(200 - m.label.length * 3 - 9, 149, m.label.length * 6 + 18, 14, '#10131c', C.gold); t(m.label, 200, 153, '#ffe14a');
+  // before and after
+  const n = m.M.length, w = Math.min(120, (380 - (n - 1) * 8) / Math.max(1, n)); if (!n && !m.cow && !m.build && !m.coach && !m.stars && !m.say) t('NOBODY MINDED', 200, 178, C.dim);
+  m.M.forEach((q, i) => { const x = 200 - (n * (w + 8) - 8) / 2 + i * (w + 8), v = q.x + (q.y - q.x) * k, up = q.y > q.x, hue = q.col === 'face' ? faceHue(v) : q.col; box(x, 170, w, 28, q.n);
+    R(x + 5, 178, w - 34, 10, '#10131c'); R(x + 6, 179, (w - 36) * clamp(Math.max(q.x, q.y) / 100, 0, 1), 8, up ? '#1f5c39' : '#a3322a'); R(x + 6, 179, (w - 36) * clamp(v / 100, 0, 1), 8, hue); R(x + 6 + (w - 36) * clamp(q.x / 100, 0, 1), 177, 1, 12, '#fff'); t(Math.round(v) + q.unit, x + w - 5, 179, C.white, 'r');
+    if (a > 26) { const l = (up ? '+' : '') + (Math.round(q.y) - Math.round(q.x)); R(x + w - l.length * 6 - 4, 190, l.length * 6 + 3, 9, C.bg); t(l, x + w - 3, 191, up ? '#8dff7a' : '#ff9c8f', 'r'); } });
+  btn('go', 292, 204, 98, 28, 'CONTINUE >', end, true); focus = 'go'; backTo = end; if (a > 240) end();
+}
+const faceHue = m => m >= 80 ? '#6cf04e' : m >= 60 ? '#ffe14a' : m >= 40 ? '#ffb02e' : m >= 20 ? '#ff6a3a' : '#4fc3ff';
+
+// ── WHAT NEEDS DOING ──────────────────────────────────────────────────────────
+// One list drives the club page's TO DO button, the tags on cards and the marked buttons.
+const NEEDS = [
+  ['pts', 'UPGRADE', '#ffd21f', '#10131c', p => p.pts > 0, n => n > 1 ? `UPGRADE ${n} PLAYERS` : 'UPGRADE 1 PLAYER', 'READY TO UPGRADE'],
+  ['deal', 'CONTRACT', '#fffdf2', '#a3221a', p => p.years === 1 && p.slot >= 0, n => n > 1 ? `RENEW ${n} CONTRACTS` : 'RENEW 1 CONTRACT', 'CONTRACT ENDING'],
+  ['sad', 'UNHAPPY', '#2f6bff', '#ffffff', p => p.morale < 40, n => n > 1 ? `CHEER UP ${n} PLAYERS` : 'CHEER UP 1 PLAYER', 'UNHAPPY'],
+  ['tired', 'TIRED', '#d8321f', '#ffffff', p => p.cond < 60 && p.slot >= 0 && !p.inj, n => n > 1 ? `REST ${n} TIRED PLAYERS` : 'REST 1 TIRED PLAYER', 'TIRED LEGS'],
+];
+const needOf = p => NEEDS.find(n => n[4](p));
+const nextBuild = () => Object.keys(S.fac).filter(k => ECON.facility[k][S.fac[k]] <= S.cowries).sort((a, b) => S.fac[a] - S.fac[b])[0];   // the one that has fallen behind
+const coachless = () => S.staff.some(c => ECON.coachCost(c.level) <= S.cowries) && Object.values(S.coach).some(c => !c.trait);
+function tasks() {
+  const L = NEEDS.map(n => [n, S.squad.filter(n[4]).length]).filter(x => x[1]).map(([n, c]) => ({ label: n[5](c), go: () => go('squad', n[0]) }));
+  const k = nextBuild(); if (coachless()) L.push({ label: 'HIRE A BETTER COACH', go: () => go('agents', 'staff') }); if (k) L.push({ label: `BUILD UP ${k === 'rehab' ? 'REHAB' : 'THE ' + k.toUpperCase()}`, go: () => go('office') }); return L;
+}
+/** A bouncing arrow over the button that sorts the problem out. */
+const mark = (x, y) => { const b = still.matches ? 0 : Math.round(Math.abs(Math.sin(tick / 9)) * 3); mapArt(['#########', '#yyyyyyy#', '.#yyyyy#.', '..#yyy#..', '...#y#...', '....#....'], x - 4, y - 8 - b, { '#': '#10131c', y: '#ffd21f' }); };
 
 // ── PAGES ─────────────────────────────────────────────────────────────────────
 const PAGES = {
@@ -379,76 +506,84 @@ const PAGES = {
       RETRO.ellipse(g, x, 65, 11, 5, C.edge); RETRO.ellipse(g, x, 65, 9, 3, done ? (us > them || m.pens === S.team ? C.green : us < them || m.pens != null ? C.red : '#ffd23c') : d ? '#b9b9b0' : '#fff');
       if (done) t(`${us}-${them}`, x, 75);
     });
-    const tb = table(); box(10, 98, 186, 96); R(36, 97, 60, 5, C.bg); t('LEAGUE', 66, 95); ['W', 'D', 'L', 'PT'].forEach((l, i) => t(l, 124 + i * 19 + (i === 3 ? 5 : 0), 104, C.dim));
+    const tb = table(); box(10, 98, 186, 96); R(16, 97, 90, 5, C.bg); t(`TARGET TOP ${S.target}`, 61, 95, place() <= S.target ? C.white : '#ff9c8f'); ['W', 'D', 'L', 'PT'].forEach((l, i) => t(l, 124 + i * 19 + (i === 3 ? 5 : 0), 104, C.dim));
     tb.forEach((r, i) => { const y = 115 + i * 11, me = r.i === S.team, c = me ? '#ffe14a' : C.white; t(i + 1, 17, y, i < 4 ? C.green : C.dim, 'l'); t(r.name.slice(0, 13), 28, y, c, 'l'); [r.w, r.d, r.l, r.pts].forEach((v, k) => t(v, 124 + k * 19 + (k === 3 ? 5 : 0), y, c)); });
-    box(204, 98, 186, 26, `FANS ${S.fans}%`); bar(211, 107, 146, 11, S.fans / 100, C.gold); R(211 + 146 * .35, 107, 1, 11, '#fff'); R(211 + 146 * .7, 107, 1, 11, '#fff'); price(374, 108, '+' + ECON.income(S.fans));
-    const m = morale(), part = f => Math.round(mean(lineup().filter(f), stars) * 2) / 2;
-    box(204, 133, 58, 27, 'MORALE'); t(m + '%', 228, 144); face(243, 142, m);
-    box(268, 133, 58, 27, 'ATTACK'); starRow(297, 144, part(p => p.grp === 'FWD' || p.grp === 'MID')); box(332, 133, 58, 27, 'DEFENCE'); starRow(361, 144, part(p => p.grp === 'DEF' || p.grp === 'GK'));
-    const low = Math.round(mean(lineup(), p => p.cond)); box(204, 169, 122, 25, `CONDITION ${low}%`); bar(211, 177, 108, 11, low / 100, low < 60 ? C.red : C.green); box(332, 169, 58, 25, 'TARGET'); t('TOP ' + S.target, 361, 178, place() <= S.target ? C.green : C.red);
-    const pts = S.squad.reduce((s, p) => s + p.pts, 0);
-    btn('menu', 10, 204, 44, 28, 'MENU', toMenu); btn('office', 72, 204, 74, 28, 'FRONT|OFFICE', () => go('office')); btn('squad', 152, 204, 74, 28, 'SQUAD', () => go('squad'));
-    if (pts) { RETRO.ellipse(g, 222, 205, 7, 6, '#e0342b'); t(pts, 222, 202); }
-    const deal = lineup().filter(p => p.years === 1).length, build = Object.entries(S.fac).some(([k, v]) => ECON.facility[k][v] <= S.cowries); if (build) { RETRO.ellipse(g, 142, 205, 7, 6, '#e0342b'); t('!', 142, 202); }
-    if (deal && !pts) { RETRO.ellipse(g, 222, 205, 7, 6, '#e0342b'); t('!', 222, 202); }
-    btn('hall', 232, 204, 74, 28, 'HALL OF|FAME', () => go('hall')); btn('next', 312, 204, 78, 28, S.over ? 'SEASON|REVIEW' : !myGame() ? 'SKIP WEEK' : 'PLAY >', playNext, true);
+    const fans = glide('fans', S.fans, 300, 112, '%'), low = Math.round(mean(lineup(), p => p.cond)); box(204, 98, 122, 26, `FANS ${Math.round(fans)}%`); bar(210, 107, 84, 11, fans / 100, C.gold); R(210 + 84 * .35, 107, 1, 11, '#fff'); R(210 + 84 * .7, 107, 1, 11, '#fff'); price(311, 108, '+' + ECON.income(S.fans)); box(332, 98, 58, 26, 'FITNESS'); t(low + '%', 361, 108, low < 60 ? '#ff9c8f' : C.white);
+    const m = Math.round(glide('hubm', morale(), 233, 126, '%')), part = f => Math.round(mean(lineup().filter(f), stars) * 2) / 2;
+    box(204, 131, 58, 25, 'MORALE'); t(m + '%', 228, 141); face(243, 139, m);
+    box(268, 131, 58, 25, 'ATTACK'); starRow(297, 141, part(p => p.grp === 'FWD' || p.grp === 'MID')); box(332, 131, 58, 25, 'DEFENCE'); starRow(361, 141, part(p => p.grp === 'DEF' || p.grp === 'GK'));
+    const T = tasks(), top = T[0]; if (top) { const f = hit('todo', 204, 163, 186, 31, top.go); frame(204, 163, 186, 31, f ? C.gold : '#c42a1c', tick % 50 < 25 ? '#ffd21f' : C.white); R(208, 167, 23, 23, '#ffd21f'); RETRO.text(g, '!', 220, 173, '#10131c', { size: 1, out: null });
+      t(top.label, 237, 169, f ? C.edge : C.white, 'l'); t(T.length > 1 ? `THEN ${T.length - 1} MORE JOB${T.length > 2 ? 'S' : ''}` : 'LAST JOB', 237, 181, f ? C.edge : '#ffd9a0', 'l'); t('>', 382, 175, f ? C.edge : C.white); }
+    else { box(204, 163, 186, 31); t('ALL JOBS DONE', 297, 169, '#8dff7a'); t('READY FOR THE MATCH', 297, 181, C.dim); }
+    const left = windowNow(); btn('menu', 10, 204, 40, 28, 'MENU', toMenu); btn('office', 55, 204, 56, 28, 'FRONT|OFFICE', () => go('office')); btn('squad', 116, 204, 56, 28, 'SQUAD', () => go('squad'));
+    btn('market', 177, 204, 80, 28, `TRANSFERS|${left > 1 ? `OPEN ${left} WEEKS` : left ? 'LAST WEEK!' : 'AND COACHES'}`, () => go('agents'), left === 1 && tick % 60 < 30); btn('hall', 262, 204, 45, 28, 'HALL OF|FAME', () => go('hall')); btn('next', 312, 204, 78, 28, S.over ? 'SEASON|REVIEW' : !myGame() ? 'SKIP WEEK' : 'PLAY >', playNext, true);
     if (!focus) focus = 'next'; backTo = toMenu;
   },
   squad() {
-    head(list ? 'BENCH' : 'SQUAD', `${S.squad.length}/${ECON.squadMax}`); grid([...S.squad].sort((a, b) => (a.slot < 0 ? 99 : a.slot) - (b.slot < 0 ? 99 : b.slot)), p => go('player', p.id));
-    backBtn(); capBar(82, 180); btn('agents', 274, 204, 116, 28, 'FREE AGENTS', () => go('agents'));
+    const N = NEEDS.find(n => n[0] === arg), only = N && S.squad.filter(N[4]); if (N && !only.length) { toast('ALL SORTED!'); return trail.length ? back() : go('hub', null, true); }
+    head(N ? N[6].length > 12 ? N[1] : N[6] : list ? 'BENCH' : 'SQUAD', `${S.squad.length}/${ECON.squadMax}`); if (N) t(N[0] === 'pts' ? 'TAP A PLAYER, THEN SPEND THE POINTS' : N[0] === 'deal' ? 'THEY LEAVE AFTER THIS SEASON' : N[0] === 'sad' ? 'A MEETING LIFTS THEIR MOOD' : 'REST THEM OR THEY GET INJURED', 200, 26, '#ffd21f');
+    grid((only ?? [...S.squad]).sort((a, b) => (a.slot < 0 ? 99 : a.slot) - (b.slot < 0 ? 99 : b.slot)), p => go('player', p.id), null, undefined, N ? 43 : 36);
+    backBtn(); if (N) { btn('all', 274, 204, 116, 28, 'WHOLE SQUAD', () => { arg = null; focus = ''; }); capBar(82, 180); return; } capBar(82, 180); btn('agents', 274, 204, 116, 28, 'TRANSFERS', () => go('agents'));
   },
   player() {
-    const tr = S.trial?.list.find(p => p.id === arg), fa = !tr && S.market.find(p => p.id === arg), p = tr ?? fa ?? S.squad.find(q => q.id === arg); if (!p) return back();
-    head(p.name.slice(0, 10)); g.save(); card(p, 14, 40, null, null, tr || fa ? FREE() : undefined); g.restore();
+    const tr = S.trial?.list.find(p => p.id === arg), fa = !tr && (S.market.find(p => p.id === arg) ?? (windowNow() ? listed().find(p => p.id === arg) : null)), p = tr ?? fa ?? S.squad.find(q => q.id === arg); if (!p) return back();
+    const mine = !tr && !fa, need = mine ? needOf(p) : null, hop = mine && !still.matches && hot('m' + p.id) ? Math.abs(Math.sin(tick / 6)) * 5 : 0;
+    head(p.name.slice(0, 10)); card(p, 14, 40 - hop, null, null, p.club != null ? ALL_TEAMS[p.club].colors : tr || fa ? FREE() : undefined); if (p.club != null) t(ALL_TEAMS[p.club].name.slice(0, 11), 43, 131, '#ffe14a');
     t(p.inj ? `OUT ${p.inj} WK` : `FIT ${p.cond}%`, 43, 120, p.inj ? C.red : C.white); if (p.slot >= 0) t('STARTER', 43, 131, C.green);
     box(84, 42, 190, 98, p.pts ? `${p.pts} POINTS TO SPEND` : 'ABILITY');
-    ATTR.forEach(([k, n], i) => { const y = 53 + i * 14; t(attrName(p, k, n), 92, y + 1, C.white, 'l'); for (let j = 0; j < 10; j++) R(146 + j * 9, y, 7, 9, j < p[k] ? (j > 7 ? '#ffe14a' : C.green) : '#0c2b1c'); t(p[k], 246, y + 1);
-      if (p.pts && !tr && !fa && p[k] < 10) btn('up' + k, 254, y - 2, 16, 13, '+', () => { const was = stars(p); p[k]++; p.pts--; if (maxed(p) && p.pts) { addCowries(p.pts); p.pts = 0; } toast(stars(p) > was ? `${p.name} IS NOW ${stars(p)} STARS!` : k === 'sho' && p.grp !== 'GK' && p[k] === BALANCE.fireballRating ? 'FIREBALL SHOT UNLOCKED!' : `${attrName(p, k, n)} UP TO ${p[k]}`); hooks.sound?.(); save(); }); });
-    t('XP', 92, 126, C.white, 'l'); bar(108, 125, 158, 8, p.xp / 100, '#7fd4ff');
+    ATTR.forEach(([k, n], i) => { const y = 53 + i * 14; t(attrName(p, k, n), 92, y + 1, C.white, 'l'); for (let j = 0; j < 10; j++) R(146 + j * 9, y, 7, 9, j < p[k] ? j === p[k] - 1 && hot('a' + k + p.id, 50) && tick % 10 < 5 ? '#ffffff' : (j > 7 ? '#ffe14a' : C.green) : '#0c2b1c'); if (mine) glide('a' + k + p.id, p[k], 262, y); t(p[k], 246, y + 1);
+      if (p.pts && mine && BEST[p.grp] === k && p[k] < 10) mapArt(STAR, 137, y + 2, { '#': '#ffd21f' });
+      if (p.pts && !tr && !fa && p[k] < 10) btn('up' + k, 254, y - 2, 16, 13, '+', () => { const was = stars(p); p[k]++; p.pts--; if (maxed(p) && p.pts) { addCowries(p.pts); p.pts = 0; } if (stars(p) > was) return moment(`${p.name} IS NOW ${stars(p)} STARS!`, () => {}, { star: p, say: 'star', stars: [was, stars(p)], title: 'STAR UP!' }); toast(k === 'sho' && p.grp !== 'GK' && p[k] === BALANCE.fireballRating ? 'FIREBALL SHOT UNLOCKED!' : `${attrName(p, k, n)} UP TO ${p[k]}`); hooks.sound?.(); save(); }); });
+    if (p.pts && mine) t('* BEST FOR THIS POSITION', 92, 126, '#ffd21f', 'l'); else { t('XP', 92, 126, C.white, 'l'); bar(108, 125, 158, 8, p.xp / 100, '#7fd4ff'); }
     box(284, 42, 106, 98, 'DETAILS'); [['HEIGHT', RETRO.physique(p).cm + 'CM'], ['AGE', p.age], ['CONTRACT', p.years + ' YR'], ['WAGE', p.wage + 'M'], ['GOALS', p.goals]].forEach(([a, b], i) => { t(a, 291, 49 + i * 11, C.dim, 'l'); t(b, 384, 49 + i * 11, C.white, 'r'); });
     t('POTENTIAL', 337, 110, C.dim); if (p.hidden) t('? ? ?', 337, 123); else starRow(337, 123, stars(p), '#ffe14a', p.pot);
-    box(14, 152, 376, 38, 'CHARACTER'); face(24, 165, p.morale); t(p.morale < 20 ? 'TOXIC' : p.morale < 40 ? 'UNHAPPY' : p.morale < 60 ? 'OKAY' : p.morale < 80 ? 'HAPPY' : 'BUZZING', 40, 167, C.white, 'l');
-    t(p.trait ? `${p.trait}: ${TRAITS[p.trait]}` : 'NO SPECIAL TRAIT', 384, 167, p.trait ? '#ffe14a' : C.dim, 'r'); if (p.morale < 20) t('DRAGS THE WHOLE TEAM DOWN', 200, 180, C.red);
+    const mor = mine ? glide('m' + p.id, p.morale, 150, 170, '%') : p.morale; box(14, 152, 376, 38, 'CHARACTER'); face(24, 160, mor); bar(24, 175, 118, 9, mor / 100, faceHue(mor)); t(Math.round(mor) + '%', 142, 162, C.white, 'r'); t(p.morale < 20 ? 'TOXIC' : p.morale < 40 ? 'UNHAPPY' : p.morale < 60 ? 'OKAY' : p.morale < 80 ? 'HAPPY' : 'BUZZING', 40, 162, C.white, 'l');
+    t(p.trait ? `${p.trait}: ${TRAITS[p.trait]}` : 'NO SPECIAL TRAIT', 384, 162, p.trait ? '#ffe14a' : C.dim, 'r'); if (need) t({ pts: 'SPEND THE POINTS ABOVE', deal: 'LEAVES AT THE END OF THE SEASON', sad: p.morale < 20 ? 'DRAGS THE WHOLE TEAM DOWN' : 'NEEDS A MEETING', tired: 'NEEDS A REST' }[need[0]], 384, 176, need[0] === 'pts' ? '#ffd21f' : '#ffb0a4', 'r');
     backBtn(56);
     const full = S.squad.length >= ECON.squadMax, over = payroll() + p.wage > S.cap;
     if (tr) {
       btn('scout', 76, 204, 130, 28, p.hidden ? `SCOUT (${S.trial.tips} LEFT)` : 'SCOUTED', p.hidden && S.trial.tips ? () => { S.trial.tips--; p.hidden = false; save(); } : null);
-      btn('sign', 216, 204, 174, 28, full ? 'SQUAD IS FULL' : over ? 'OVER WAGE CAP' : S.trial.picks ? `SIGN (${S.trial.picks} PICKS)` : 'NO PICKS LEFT', S.trial.picks && !full && !over ? () => { S.trial.picks--; S.trial.list = S.trial.list.filter(q => q !== p); delete p.hidden; S.squad.push(p); save(); toast(`${p.name} JOINED THE CLUB`); back(); } : null);
+      btn('sign', 216, 204, 174, 28, full ? 'SQUAD IS FULL' : over ? 'OVER WAGE CAP' : S.trial.picks ? `SIGN (${S.trial.picks} PICKS)` : 'NO PICKS LEFT', S.trial.picks && !full && !over ? () => { S.trial.picks--; S.trial.list = S.trial.list.filter(q => q !== p); delete p.hidden; back(); moment(`${p.name} JOINED THE CLUB`, () => { S.squad.push(p); }, { star: p, say: 'join', title: 'WELCOME!' }); } : null);
     } else if (fa) {
-      const n = ECON.fee(stars(p));
-      btn('sign', 216, 204, 174, 28, full ? 'SQUAD IS FULL' : over ? 'OVER WAGE CAP' : `SIGN FOR ${n} COWRIES`, full || over ? null : buy(n, () => { S.market = S.market.filter(q => q !== p); S.squad.push(p); toast(`${p.name} SIGNED!`); hooks.sound?.(); back(); }));
+      const n = feeFor(p);
+      btn('sign', 216, 204, 174, 28, full ? 'SQUAD IS FULL' : over ? 'OVER WAGE CAP' : `${p.club != null ? 'BUY' : 'SIGN'} FOR ${n} COWRIES`, full || over ? null : deal(n, `${p.name} SIGNED!`, () => signOn(p), () => ({ star: p, say: 'join', title: 'WELCOME!' }), back));
     } else {
       const meet = ECON.meeting(p.morale), ext = extendCost(p), mates = S.squad.filter(q => q.grp === p.grp && (q.slot < 0) !== (p.slot < 0) && !q.inj).sort((a, b) => p.slot < 0 ? avg(a) - avg(b) : avg(b) - avg(a)), s = mates[0];
       btn('swap', 72, 204, 74, 28, p.slot < 0 ? 'START' : 'REST', s && !p.inj ? () => { [p.slot, s.slot] = [s.slot, p.slot]; save(); toast(p.slot < 0 ? `${s.name} COMES IN` : `${s.name} DROPS OUT`); } : null);
-      btn('meet', 152, 204, 74, 28, `MEETING|${meet} COWRIES`, p.morale < 100 ? buy(meet, () => { p.morale = clamp(p.morale + 30, 0, 100); toast(`${p.name} FEELS VALUED`); }) : null);
-      const w = wageFor(p); btn('ext', 232, 204, 82, 28, `+2 YEARS|${ext} COWRIES`, p.years < 4 && payroll() - p.wage + w <= S.cap ? buy(ext, () => { p.years += 2; p.wage = w; mood(p, 8); toast(`${p.name} SIGNED ON`); }) : null);
-      btn('cut', 320, 204, 70, 28, sure === 'cut' ? 'SURE?' : 'RELEASE', p.slot < 0 ? () => { if (sure !== 'cut') { sure = 'cut'; return; } S.squad = S.squad.filter(q => q !== p); save(); toast(`${p.name} LEFT THE CLUB`); back(); } : null);
+      btn('meet', 152, 204, 74, 28, `MEETING|${meet} COWRIES`, p.morale < 100 ? deal(meet, 'YOU TALKED IT OVER', () => { p.morale = clamp(p.morale + 30, 0, 100); }, () => ({ star: p, title: 'MEETING' })) : null);
+      const w = wageFor(p); btn('ext', 232, 204, 82, 28, `+2 YEARS|${ext} COWRIES`, p.years < 4 && payroll() - p.wage + w <= S.cap ? deal(ext, `SIGNED ON UNTIL SEASON ${S.season + p.years + 1}`, () => { p.years += 2; p.wage = w; mood(p, 8); }, () => ({ star: p, title: 'NEW DEAL' })) : null);
+      if (need && need[0] !== 'pts') mark({ deal: 273, sad: 189, tired: 109 }[need[0]], 203);
+      const sell = p.slot < 0 && canSell(p) ? saleFor(p) : 0; btn('cut', 320, 204, 70, 28, sure === 'cut' ? 'SURE?' : sell ? `SELL FOR|${sell} COWRIES` : 'RELEASE', p.slot < 0 ? () => { if (sure !== 'cut') { sure = 'cut'; return; } back(); moment(`${p.name} LEFT THE CLUB`, () => { S.squad = S.squad.filter(q => q !== p); if (sell) addCowries(sell); }, { star: p, say: 'bye', good: false, title: sell ? 'SOLD' : 'GOODBYE' }); } : null);
     }
   },
   agents() {
-    head('FREE AGENTS', `${3 - S.week % 3} WK`); grid(S.market, p => go('player', p.id), p => p.wage + 'M', FREE());
-    backBtn(); capBar(82, 180); btn('squad', 274, 204, 116, 28, 'SQUAD', () => go('squad'));
+    const tab = arg ?? 'free', left = windowNow(), next = windowNext(), renew = 3 - S.week % 3; head('TRANSFERS');
+    [['free', 'FREE AGENTS'], ['clubs', 'OTHER CLUBS'], ['staff', 'COACHES']].forEach(([k, n], i) => { btn('tab' + k, 74 + i * 86, 25, 80, 14, n, () => { arg = k; list = 0; }, tab === k); if (k === 'staff' && coachless() && tab !== k) mark(318, 27); });
+    if (tab === 'staff') {
+      S.staff.forEach((c, i) => {
+        const y = 43 + i * 39, n = ECON.coachCost(c.level); frame(10, y, 380, 37, C.deep); R(13, y + 3, 36, 31, '#9aa3a8'); coachFace(c, 13, y + 3, 36, 31);
+        t(c.name, 55, y + 9, C.white, 'l'); starRow(55 + Math.ceil(c.level) * 4, y + 21, c.level); t(c.trait, 114, y + 9, '#ffe14a', 'l'); t(COACH[c.trait], 114, y + 22, C.dim, 'l'); price(274, y + 8, n);
+        [['att', 'ATTACK'], ['def', 'DEFENCE']].forEach(([k, l], j) => btn('s' + i + k, 296 + j * 46, y + 9, 43, 19, l, deal(n, `${c.name} IS THE NEW COACH`, () => { S.coach[k] = { ...c }; S.staff.splice(i, 1); const own = S.squad.filter(p => coachOf(p) === S.coach[k]); if (c.trait === 'MOTIVATOR') own.forEach(p => mood(p, 25)); if (c.trait === 'TALENT SPOTTER') own.forEach(p => { p.pot = Math.min(5, p.pot + .5); }); }, () => ({ coach: c, title: 'NEW COACH', cm: 0 }))));
+      });
+      if (!S.staff.length) t(`NEW COACHES IN ${renew} WEEK${renew > 1 ? 'S' : ''}`, 200, 110, C.dim);
+      backBtn(); ['att', 'def'].forEach((k, i) => { const c = S.coach[k], x = 82 + i * 156; box(x, 206, 152, 25, `${i ? 'DEFENCE' : 'ATTACK'} NOW: ${c.years} YR`); t(c.trait ? c.name.slice(0, 10) : 'NO REAL COACH', x + 8, 217, c.trait ? C.white : '#ff9c8f', 'l'); starRow(x + 122, 217, c.level); }); return;
+    }
+    if (tab === 'clubs' && !left) { box(70, 70, 260, 92, 'WINDOW SHUT'); t('CLUBS ARE NOT SELLING RIGHT NOW', 200, 88); t(next != null ? `NEXT WINDOW OPENS IN WEEK ${next + 1}` : 'IT OPENS AGAIN NEXT SEASON', 200, 106, '#ffe14a'); t('FREE AGENTS AND COACHES CAN', 200, 128, C.dim); t('STILL JOIN YOU ANY WEEK', 200, 140, C.dim); }
+    else grid(tab === 'clubs' ? listed() : S.market, p => go('player', p.id), p => tab === 'clubs' ? feeFor(p) : p.wage + 'M', FREE(), 43);
+    backBtn(); capBar(82, 180); const hot1 = left === 1; box(274, 206, 116, 25, tab === 'free' ? 'NEW FACES' : left ? 'WINDOW OPEN' : 'WINDOW SHUT');
+    t(tab === 'free' ? `IN ${renew} WEEK${renew > 1 ? 'S' : ''}` : hot1 ? 'LAST WEEK!' : left ? `${left} WEEKS LEFT` : next != null ? `OPENS WEEK ${next + 1}` : 'NEXT SEASON', 332, 217, hot1 && tab !== 'free' && tick % 40 < 20 ? '#ffd21f' : C.white);
   },
   office() {
     head('FRONT OFFICE');
     [['stadium', 'STADIUM', 'WIN MORE FANS', 'PER VICTORY'], ['training', 'TRAINING', '+12% PLAYER XP', 'PER LEVEL'], ['rehab', 'REHAB', 'FASTER RECOVERY', 'FEWER INJURIES']].forEach(([k, n, a, b], i) => {
       const x = 10 + i * 128, lv = S.fac[k], c = ECON.facility[k][lv]; box(x, 38, 124, 80, n); drawFacility(k, x + 8, 48, lv);
       for (let j = 0; j < 5; j++) R(x + 54 + j * 12, 50, 10, 6, j < lv ? '#ffe14a' : '#0c2b1c'); t(a.length > 11 ? a.split(' ')[0] : a, x + 84, 62, C.dim); t(a.split(' ').slice(1).join(' ').slice(0, 11), x + 84, 72, C.dim);
-      const fn = c == null ? null : buy(c, () => { S.fac[k]++; toast(`${n} IS NOW LEVEL ${S.fac[k]}`); hooks.sound?.(); }); btn('f' + k, x + 6, 91, 112, 20, c == null ? 'MAXED OUT' : `UPGRADE  ${c}`, fn); if (c != null) cowrie(x + 98, 96); });
+      const fn = c == null ? null : deal(c, `${n} UPGRADED`, () => { S.fac[k]++; }, () => ({ build: k, title: 'BUILDING' })); btn('f' + k, x + 6, 91, 112, 20, c == null ? 'MAXED OUT' : `UPGRADE  ${c}`, fn); if (c != null) cowrie(x + 98, 96); if (fn && k === nextBuild()) mark(x + 14, 92); });
     [['att', 'ATTACK COACH'], ['def', 'DEFENCE COACH']].forEach(([k, n], i) => {
       const x = 10 + i * 128, c = S.coach[k]; box(x, 128, 124, 66, n); R(x + 6, 137, 30, 34, '#9aa3a8'); coachFace(c, x + 6, 137, 30, 34); t(c.name.slice(0, 9), x + 41, 138, C.white, 'l'); starRow(x + 41 + Math.ceil(c.level) * 4, 148, c.level); face(x + 107, 137, c.morale);
-      t(c.trait ? c.trait.slice(0, 13) : 'NO TRAIT', x + 41, 158, c.trait ? '#ffe14a' : C.dim, 'l'); btn('h' + k, x + 6, 174, 112, 15, 'HIRE NEW COACH', () => go('staff', k)); });
-    box(266, 128, 124, 66, 'TRAINING LOAD'); ['EASY', 'NORMAL', 'HARD'].forEach((l, i) => btn('t' + i, [271, 305, 351][i], 140, [32, 44, 34][i], 20, l, () => { S.train = i; save(); }, S.train === i)); t(['LESS XP', 'STEADY XP', 'MORE XP'][S.train], 328, 168); t(['FRESH LEGS', 'NORMAL LEGS', 'TIRED LEGS'][S.train], 328, 180, C.dim);
+      t(c.trait ? c.trait.slice(0, 13) : 'NO TRAIT', x + 41, 158, c.trait ? '#ffe14a' : C.dim, 'l'); btn('h' + k, x + 6, 174, 112, 15, 'HIRE NEW COACH', () => go('agents', 'staff')); });
+    box(266, 128, 124, 66, 'TRAINING LOAD'); ['EASY', 'NORMAL', 'HARD'].forEach((l, i) => btn('t' + i, [271, 305, 351][i], 140, [32, 44, 34][i], 20, l, () => { if (S.train !== i) pop([287, 327, 368][i], 134, ['PHEW!', 'OKAY!', 'WORK!'][i], ['#8dff7a', '#fffdf2', '#ffb02e'][i]); S.train = i; save(); }, S.train === i)); t(['LESS XP', 'STEADY XP', 'MORE XP'][S.train], 328, 168); t(['FRESH LEGS', 'NORMAL LEGS', 'TIRED LEGS'][S.train], 328, 180, C.dim);
     backBtn(); capBar(82, 180); btn('cap', 274, 204, 116, 28, `RAISE CAP +${ECON.capStep}M|${ECON.capCost} COWRIES`, buy(ECON.capCost, () => { S.cap += ECON.capStep; toast(`WAGE CAP IS NOW ${S.cap}M`); }));
-  },
-  staff() {
-    head(arg === 'att' ? 'ATTACK COACH' : 'DEFENCE COACH');
-    S.staff.forEach((c, i) => {
-      const y = 34 + i * 41, n = ECON.coachCost(c.level); frame(10, y, 380, 38, C.deep); R(13, y + 3, 36, 32, '#9aa3a8'); coachFace(c, 13, y + 3, 36, 32);
-      t(c.name, 56, y + 9, C.white, 'l'); starRow(56 + Math.ceil(c.level) * 4, y + 22, c.level); t(c.trait, 122, y + 9, '#ffe14a', 'l'); t(COACH[c.trait], 122, y + 22, C.dim, 'l');
-      btn('s' + i, 316, y + 9, 70, 20, `HIRE ${n}`, buy(n, () => { S.coach[arg] = { ...c }; S.staff.splice(i, 1); if (c.trait === 'MOTIVATOR') S.squad.filter(p => coachOf(p) === S.coach[arg]).forEach(p => mood(p, 25)); if (c.trait === 'TALENT SPOTTER') S.squad.filter(p => coachOf(p) === S.coach[arg]).forEach(p => { p.pot = Math.min(5, p.pot + .5); }); toast(`${c.name} IS THE NEW COACH`); back(); })); cowrie(373, y + 14); });
-    backBtn(); t('BETTER COACHES GIVE MORE XP. TWO YEAR DEALS.', 232, 214, C.dim);
   },
   hall() {
     head('HALL OF FAME'); box(10, 38, 232, 156, 'SEASONS'); if (!S.hall.length) { t('YOUR STORY STARTS HERE', 126, 100, C.dim); }
@@ -460,8 +595,10 @@ const PAGES = {
   report(q) {
     const age = tick - (q.t0 ??= tick), f = clamp(age / 50, 0, 1); head(q.quit ? 'FORFEIT' : q.res === 'w' ? 'VICTORY!' : q.res === 'l' ? 'DEFEAT' : 'DRAW');
     R(0, 37, W, 34, q.res === 'w' ? '#1f9e4f' : q.res === 'l' ? '#a3322a' : '#8d7a1e'); RETRO.text(g, `${team().name} ${q.us}-${q.them} ${ALL_TEAMS[q.opp].name}`, 200, 45, '#fffdf2'); t(q.pens ? 'DECIDED ON PENALTIES' : q.who.length ? q.who.join('  ') : 'NO SCORERS', 200, 59);
-    box(14, 82, 180, 30, `FANS ${Math.round(q.before + (S.fans - q.before) * f)}%`); bar(22, 93, 164, 12, (q.before + (S.fans - q.before) * f) / 100, C.gold);
-    box(206, 82, 180, 30, 'EARNED'); for (let i = 0; i < q.pay; i++) if (age > 20 + i * 14) cowrie(270 + i * 18, 92); t('+' + q.pay, 256, 93, C.green);
+    if (q.mb != null) { const v = q.mb + (q.ma - q.mb) * f, d = q.ma - q.mb; box(140, 82, 120, 30, `MORALE ${Math.round(v)}%`); face(147, 93, v); bar(162, 93, 70, 11, v / 100, faceHue(v)); if (d && age > 30) t((d > 0 ? '+' : '') + d, 255, 95, d > 0 ? '#8dff7a' : '#ff9c8f', 'r'); }
+    box(14, 82, 120, 30, `FANS ${Math.round(q.before + (S.fans - q.before) * f)}%`); bar(20, 93, 82, 11, (q.before + (S.fans - q.before) * f) / 100, C.gold);
+    if (S.fans !== q.before && age > 30) t((S.fans > q.before ? '+' : '') + (S.fans - q.before), 129, 95, S.fans > q.before ? '#8dff7a' : '#ff9c8f', 'r');
+    box(266, 82, 120, 30, 'EARNED'); for (let i = 0; i < q.pay; i++) if (age > 20 + i * 14) cowrie(310 + i * 16, 92); t('+' + q.pay, 298, 93, '#8dff7a');
     const ups = [...new Set(q.ups)].map(id => S.squad.find(p => p.id === id)).filter(Boolean); t(ups.length ? 'LEVEL UP!' : q.hurt.length ? '' : 'KEEP PLAYING TO LEVEL UP YOUR SQUAD', 200, 118, ups.length && tick % 30 < 15 ? '#ffe14a' : C.white);
     ups.slice(0, 5).forEach((p, i) => { if (age > 30 + i * 10) card(p, 200 - Math.min(5, ups.length) * 33 + 4 + i * 66, 126, () => go('player', p.id)); });
     if (q.hurt.length) t(`INJURED: ${q.hurt.join(', ')}`.slice(0, 40), 146, 214, C.red); btn('ok', 292, 204, 98, 28, 'CONTINUE >', nextInQueue, true); if (!focus) focus = 'ok';
@@ -469,8 +606,8 @@ const PAGES = {
   ask(q) {
     head(q.title); const L = wrap(q.q, 44); box(56, 40, 288, 26 + L.length * 12); L.forEach((l, i) => t(l, 200, 54 + i * 12));
     const p = S.squad.find(x => x.id === q.who); box(171, 164, 58, 28, 'MORALE'); t(morale() + '%', 195, 175); face(210, 173, morale());
-    q.opts.forEach(([label, fx], i) => { const x = i ? 246 : 10, about = fx.pm || fx.xp, cost = -(fx.cow ?? 0), can = S.cowries >= cost; if (about && p) card(p, i ? 328 : 14, 108, null);
-      effectBox(fx, i ? 246 : 78, 134, 76); btn('o' + i, x, 204, 144, 28, can ? label : 'NEED COWRIES', can ? () => { apply(fx, q.who); nextInQueue(); } : null); });
+    q.opts.forEach(([label, fx], i) => { const x = i ? 246 : 10, about = fx.pm || fx.xp || fx.sell, cost = -(fx.cow ?? 0), can = S.cowries >= cost; if (about && p) card(p, i ? 328 : 14, 108, null);
+      effectBox(fx, i ? 246 : 78, 134, 76); btn('o' + i, x, 204, 144, 28, can ? label : 'NEED COWRIES', can ? () => { const who = about ? p : null; moment(label, () => { apply(fx, q.who); S.queue.shift(); }, { star: who, title: q.title, then: advance, ...(fx.sell ? { say: 'bye', good: false } : {}) }); } : null); });
   },
   season() {
     const o = S.over; if (!o) return go('hub', null, true); const won = o.champ === S.team; head('SEASON ' + S.season); steps(['SEASON REVIEW', 'YOUTH TRIALS', 'NEW SEASON'], 0);
@@ -526,7 +663,7 @@ skyline.width=400+EDGE*2;skyline.height=240;
 }
 // ── FRONT PAGES: title, menu, club choice, match preview, result, pause ───────
 const FRONT = new Set(['title', 'menu', 'clubs', 'restart', 'result', 'pause', 'controls', 'preview']);
-const PLACE = { hub: 'CLUB', squad: 'SQUAD', agents: 'AGENTS', office: 'OFFICE', trials: 'TRIALS', queue: 'REPORT', menu: 'MENU', title: 'TITLE', clubs: 'TEAMS', pause: 'PAUSE', player: 'PLAYER', welcome: 'CLUB', season: 'SEASON' };
+const PLACE = { hub: 'CLUB', squad: 'SQUAD', agents: 'MARKET', office: 'OFFICE', trials: 'TRIALS', queue: 'REPORT', menu: 'MENU', title: 'TITLE', clubs: 'TEAMS', pause: 'PAUSE', player: 'PLAYER', welcome: 'CLUB', season: 'SEASON' };
 const backBtn = (w = 60) => btn('back', 10, 204, w, 28, trail.length ? '< ' + (PLACE[trail[trail.length - 1][0]] ?? 'BACK') : 'BACK', trail.length ? back : null);
 /** Progress line under the title: where you are and what comes next. */
 function steps(list, at) {
@@ -615,13 +752,20 @@ Object.assign(PAGES, {
   },
   pause() {
     const m = hooks.info(); head('PAUSED'); R(0, 40, W, 30, C.edge); RETRO.text(g, `${m.home} ${m.score[0]}-${m.score[1]} ${m.away}`, 200, 51, '#fffdf2');
-    btn('resume', 120, 86, 160, 30, 'RESUME', () => hooks.resume(), true); btn('keys', 120, 124, 160, 30, 'CONTROLS', () => go('controls'));
-    btn('quit', 120, 162, 160, 30, sure === 'quit' ? (m.career ? 'SURE? YOU LOSE 3-0' : 'SURE?') : m.career ? 'FORFEIT MATCH' : 'QUIT TO MENU', () => { if (sure !== 'quit') sure = 'quit'; else { sure = ''; hooks.quit(); } });
+    btn('resume', 120, 78, 160, 26, 'RESUME', () => hooks.resume(), true); btn('view', 120, 109, 160, 26, 'CAMERA: ' + m.view, () => hooks.view()); btn('keys', 120, 140, 160, 26, 'CONTROLS', () => go('controls'));
+    btn('quit', 120, 171, 160, 26, sure === 'quit' ? (m.career ? 'SURE? YOU LOSE 3-0' : 'SURE?') : m.career ? 'FORFEIT MATCH' : 'QUIT TO MENU', () => { if (sure !== 'quit') sure = 'quit'; else { sure = ''; hooks.quit(); } });
     if (m.career) t('LEAVING NOW COUNTS AS A 3-0 DEFEAT', 200, 206, C.dim); if (!focus) focus = 'resume'; backTo = null;
   },
   controls() {
-    head('CONTROLS'); const touch = hooks.info().touch, rows = touch ? [['MOVE', 'LEFT STICK'], ['SHOOT / TACKLE', 'X BUTTON. HOLD FOR POWER'], ['PASS / SWITCH', 'SQUARE BUTTON'], ['', 'TAP TWICE: LONG BALL'], ['', 'HOLD: BOUNCE PASS'], ['SPRINT', 'PUSH STICK PAST ITS EDGE'], ['SKILLS', 'FLICK STICK NEAR A DEFENDER'], ['', 'PULL BACK TO DRAG AND TURN'], ['PAUSE', 'OPTIONS']] : [['MOVE', 'WASD', 'LEFT STICK'], ['SHOOT', 'HOLD SPACE', 'HOLD X'], ['PASS', 'E', 'SQUARE'], ['', 'TWICE: LONG. HOLD: BOUNCE'], ['SPRINT', 'SHIFT', 'R2'], ['TACKLE', 'C', 'CIRCLE'], ['SWITCH PLAYER', 'TAB', 'TRIANGLE'], ['CAMERA / FULL', 'V / F', '-'], ['PAUSE', 'ESC', 'OPTIONS']];
-    box(30, 40, 340, 150); if (touch) t('ON SCREEN', 160, 50, '#ffe14a', 'l'); else { t('KEYBOARD', 160, 50, '#ffe14a', 'l'); t('GAMEPAD', 270, 50, '#ffe14a', 'l'); } rows.forEach((r, i) => r.forEach((c, k) => t(c, [44, 160, 270][k], 64 + i * 13.5, k ? C.white : C.dim, 'l'))); backBtn(); if (!focus) focus = 'back';
+    const touch = hooks.info().touch, more = arg === 'skills', chord = touch ? 'SKILL' : 'PASS + SHOOT'; head(more ? 'PASSES AND SKILLS' : 'CONTROLS');
+    if (more) {
+      box(30, 40, 340, 156);
+      [['SKILL MOVE', touch ? 'TAP SKILL WITH THE BALL' : 'PASS + SHOOT TOGETHER'], ['', 'STICK PICKS CHOP, STEP-OVER OR FEINT'], ['FAKE SHOT', 'HOLD SHOOT, THEN ' + (touch ? 'SKILL' : 'ADD PASS')], ['DUMMY', chord + ' AS A PASS ARRIVES'], ['FIRST TIME', 'PASS OR SHOOT BEFORE IT ARRIVES'], ['', 'HIGH BALL: HEADER, VOLLEY, OVERHEAD'], ['', 'WELL TIMED = CLEAN STRIKE'], ['DINK', 'TAP SHOOT TWICE. KEEPER OFF HIS LINE'], ['PLACED', 'SHORT HOLD CLOSE TO GOAL'], ['CLEVER PASSES', 'PICKED FOR YOU: OUTSIDE FOOT,'], ['', 'BACKHEEL, DRAG AND PASS']]
+        .forEach((r, i) => r.forEach((c, k) => t(c, [44, 146][k], 52 + i * 12.6, k ? C.white : C.dim, 'l')));
+      backBtn(); if (!focus) focus = 'back'; return;
+    }
+    const rows = touch ? [['MOVE', 'LEFT STICK'], ['SHOOT / TACKLE', 'X BUTTON. HOLD FOR POWER'], ['', 'GREEN STRIP: LONG SHOT'], ['PASS / SWITCH', 'SQUARE BUTTON'], ['', 'TAP TWICE: LONG BALL'], ['', 'HOLD: BOUNCE PASS'], ['SPRINT', 'PUSH STICK PAST ITS EDGE'], ['SKILLS', 'FLICK STICK NEAR A DEFENDER'], ['', 'PULL BACK TO DRAG AND TURN'], ['PAUSE', 'OPTIONS']] : [['MOVE', 'WASD', 'LEFT STICK'], ['SHOOT', 'HOLD SPACE', 'HOLD X'], ['', 'GREEN STRIP: LONG SHOT'], ['PASS', 'E', 'SQUARE'], ['', 'TWICE: LONG. HOLD: BOUNCE'], ['SPRINT', 'SHIFT', 'R2'], ['TACKLE', 'C', 'CIRCLE'], ['SWITCH PLAYER', 'TAB', 'TRIANGLE'], ['CAMERA', 'V', 'R3'], ['FULL SCREEN', 'F', '-'], ['PAUSE', 'ESC', 'OPTIONS']];
+    box(30, 40, 340, 150); if (touch) t('ON SCREEN', 160, 50, '#ffe14a', 'l'); else { t('KEYBOARD', 160, 50, '#ffe14a', 'l'); t('GAMEPAD', 270, 50, '#ffe14a', 'l'); } rows.forEach((r, i) => r.forEach((c, k) => t(c, [44, 160, 270][k], 64 + i * (touch ? 12.4 : 11.4), k ? C.white : C.dim, 'l'))); backBtn(); btn('more', 236, 204, 154, 28, 'PASSES AND SKILLS >', () => go('controls', 'skills'), true); if (!focus) focus = 'more';
   },
 });
 function coachFace(c, x, y, w, h) { g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); RETRO.sprite(g, 'coach', RETRO.coachLook(c.name, c.who ?? 0, team().colors), 'idle_front', 0, x + w / 2, y + h + 70);
@@ -642,9 +786,10 @@ export function draw(cx, sw, sh, mi, dt = 1) {
   const fit = Math.min(sw / W, sh / H), k = fit > 1 && devicePixelRatio < 2 ? Math.floor(fit) : fit;
   side = Math.min(EDGE, Math.max(0, Math.ceil((sw / k - W) / 2))); if (cvs.width !== W + side * 2) cvs.width = W + side * 2;
   g.setTransform(1, 0, 0, 1, side, 0);
-  tick += dt; hits = []; backTo = trail.length ? back : null; g.imageSmoothingEnabled = false; R(0, 0, W, H, C.bg);
+  tick += dt; step = dt; hits = []; backTo = trail.length ? back : null; g.imageSmoothingEnabled = false; R(0, 0, W, H, C.bg);
   for (let y = 0; y < H; y += 24) for (let x = (y / 24 & 1) * 24 - 48 * Math.ceil(side / 48); x < W + side; x += 48) R(x, y, 24, 24, '#0b7f48');
-  const was = page + arg; PAGES[page](); if (page + arg !== was) return draw(cx, sw, sh, {}, 0);
+  if (scene) drawMoment(); else { const was = page + arg; PAGES[page](); if (page + arg !== was) return draw(cx, sw, sh, {}, 0); }
+  drawPops();
   if (note && tick < note.until) { const w = note.m.length * 6 + 18; frame(200 - w / 2, 4, w, 20, '#10131c', C.gold); t(note.m, 200, 11, '#ffe14a'); }
   view = { k, x: Math.round((sw - W * k) / 2), y: Math.round((sh - H * k) / 2) };
   cx.setTransform(1, 0, 0, 1, 0, 0); cx.globalAlpha = 1; cx.imageSmoothingEnabled = false; cx.fillStyle = C.bg; cx.fillRect(0, 0, sw, sh); cx.drawImage(cvs, view.x - side * k, view.y, cvs.width * k, H * k);

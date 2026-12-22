@@ -4,13 +4,18 @@
 //  hold part numbers and shade bands, not colours, so any kit is painted on here.
 //  Everything draws at 1 unit = 1 art pixel; index.html scales the result up.
 // ═══════════════════════════════════════════════════════════════════════════
-import { PITCH } from './game.config.js';
+import { PITCH, CANVAS } from './game.config.js';
 
-const { x: PX, y: PY, w: PW, h: PH, midX: MX, midY: MY, goalHeight: GH, goalDepth: GD } = PITCH;
+const { x: PX, y: PY, w: PW, h: PH, midX: MX, midY: MY } = PITCH;
 export const INK = '#10131c';
 // The drawn world is much bigger than the 800x480 pitch area: phones scroll past the goals to keep play clear of the thumbs.
-export const WORLD = { x0: -304, y0: -100, x1: PX + PW + 332, y1: PY + PH + 102 };
-const TX0 = -26, TX1 = PX + PW + 54, TY1 = PY + PH + 44, SEEN0 = -72, SEEN1 = PX + PW + 100;   // turf edges; how far the desktop camera looks
+export const WORLD = { x0: PX - 428, y0: -100, x1: PX + PW + 428, y1: PY + PH + 102 };
+const TOP = 16, TY1 = PY + PH + 44;
+/** Where a spot on the flat pitch appears across the picture (see CANVAS.lean), and the way back. */
+const widthAt = y => 1 + CANVAS.lean * (Math.max(TOP, Math.min(TY1, y)) - MY);
+export const lean = (x, y) => MX + (x - MX) * widthAt(y);
+export const unlean = (x, y) => MX + (x - MX) / widthAt(y);
+const TRACK = 28, TX0 = PX - 106, TX1 = PX + PW + 106, SEEN0 = PX - 228, SEEN1 = PX + PW + 228;   // turf edges; how far the desktop camera looks
 const along = x => Math.round(PX + (x - 28) * PW / 744);   // spreads touchline people over the pitch length
 
 const mkCanvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
@@ -115,7 +120,7 @@ export function ring(g, x, y, r, col, thick = 1) {
   g.fillStyle = col; const n = Math.max(8, Math.ceil(r * 6.3)); let last = '';
   for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2, px = Math.round(x + Math.cos(a) * r), py = Math.round(y + Math.sin(a) * r), k = px + ',' + py; if (k !== last) g.fillRect(px, py, thick, thick); last = k; }
 }
-function line(g, x0, y0, x1, y1, w = 1) {
+export function line(g, x0, y0, x1, y1, w = 1) {
   const n = Math.max(1, Math.round(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0))));
   for (let i = 0; i <= n; i++) g.fillRect(Math.round(x0 + (x1 - x0) * i / n), Math.round(y0 + (y1 - y0) * i / n), w, w);
 }
@@ -161,14 +166,16 @@ export function drawBall(g, x, y, z, spin, fire) {
 
 // ── PITCH + STADIUM SHELL (static, painted once) ──────────────────────────────
 export function buildPitch() {
-  const c = mkCanvas(WORLD.x1 - WORLD.x0, WORLD.y1 - WORLD.y0), g = c.getContext('2d'), r = rnd(77);
-  g.translate(-WORLD.x0, -WORLD.y0);
+  // Painted flat, then every row is squeezed or stretched into the leaning picture
+  const out = mkCanvas(WORLD.x1 - WORLD.x0, WORLD.y1 - WORLD.y0), FX0 = Math.floor(unlean(WORLD.x0, TOP)), FX1 = Math.ceil(unlean(WORLD.x1, TOP));
+  const c = mkCanvas(FX1 - FX0, out.height), g = c.getContext('2d'), r = rnd(77);
+  g.translate(-FX0, -WORLD.y0);
   const box = (x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
-  box(WORLD.x0, WORLD.y0, c.width, c.height, '#161b2b');
+  box(FX0, WORLD.y0, c.width, c.height, '#161b2b');
   // top stand: roof, back wall, then one concrete step per row of fans
-  box(WORLD.x0, WORLD.y0, c.width, 9, '#39435e'); box(WORLD.x0, WORLD.y0 + 9, c.width, 3, '#f2c033'); box(WORLD.x0, WORLD.y0 + 12, c.width, 8, '#0f1320');
-  for (let x = WORLD.x0 + 20; x < WORLD.x1; x += 96) box(x, WORLD.y0 + 3, 40, 3, '#fff6c9');
-  for (let y = WORLD.y0 + 20; y < 6; y += 14) { box(WORLD.x0, y, c.width, 14, '#2a3147'); box(WORLD.x0, y, c.width, 1, '#3d4763'); }
+  box(FX0, WORLD.y0, c.width, 9, '#39435e'); box(FX0, WORLD.y0 + 9, c.width, 3, '#f2c033'); box(FX0, WORLD.y0 + 12, c.width, 8, '#0f1320');
+  for (let x = FX0 + 20; x < FX1; x += 96) box(x, WORLD.y0 + 3, 40, 3, '#fff6c9');
+  for (let y = WORLD.y0 + 20; y < 6; y += 14) { box(FX0, y, c.width, 14, '#2a3147'); box(FX0, y, c.width, 1, '#3d4763'); }
   // turf, apron included
   const gx0 = TX0, gx1 = TX1, gy0 = 16, gy1 = TY1, band = PW / 14;
   for (let y = gy0; y < gy1; y++) for (let x = gx0; x < gx1; x += 2) {
@@ -191,24 +198,36 @@ export function buildPitch() {
     }
   }
   // side stands
-  for (const [x0, w] of [[WORLD.x0, TX0 - WORLD.x0], [TX1, WORLD.x1 - TX1]]) { box(x0, 14, w, c.height, '#2a3147'); for (let x = x0; x < x0 + w; x += 11) box(x, 14, 1, c.height, '#3d4763'); }
+  for (const [x0, w] of [[FX0, TX0 - FX0], [TX1, FX1 - TX1]]) { box(x0, 14, w, c.height, '#2a3147'); for (let x = x0; x < x0 + w; x += 11) box(x, 14, 1, c.height, '#3d4763'); }
   const fh = TY1 - 16; box(TX0, 16, 4, fh, '#e9e4d2'); box(TX1 - 4, 16, 4, fh, '#e9e4d2'); box(TX0 + 4, 16, 1, fh, '#1a4d1e'); box(TX1 - 5, 16, 1, fh, '#1a4d1e');
+  // dirt track behind each goal, and the sponsors' mats lying on the grass either side of the net
+  for (const x0 of [TX0 + 5, TX1 - 5 - TRACK]) {
+    box(x0, TOP, TRACK, fh, '#8a5b41');
+    for (let i = 0; i < fh * 3; i++) box(x0 + Math.floor(r() * TRACK), TOP + Math.floor(r() * fh), r() < .4 ? 2 : 1, 1, r() < .5 ? '#7a4e37' : '#9a6a4d');
+  }
+  for (const s of [-1, 1]) for (const [y, msg, bg, fg] of [[MY - 164, 'NAIJA 5S', '#0a8f4c', '#f4f1e4'], [MY + 164, s < 0 ? 'SUYA SPOT' : 'EJE O!', '#b3261e', '#ffd84e']]) {
+    const x = (s < 0 ? PX : PX + PW) + s * 40; box(x - 19, y - 74, 38, 148, INK); box(x - 18, y - 73, 36, 146, bg);
+    const t = mkCanvas(146, 36); text(t.getContext('2d'), msg, 73, 11, fg, { size: 2, out: null });   // lettered flat, then turned as a picture
+    g.save(); g.imageSmoothingEnabled = false; g.translate(x, y); g.rotate(s * -Math.PI / 2); g.drawImage(t, -73, -18); g.restore();
+  }
   // technical area and dugouts
   for (let x = MX - 180; x < MX + 180; x += 10) box(x, PY + PH + 12, 6, 1, L);
   for (const s of [-1, 1]) {
     const x = MX + s * 62 - 52; box(x, TY1 - 8, 104, 14, INK); box(x + 1, TY1 - 7, 102, 6, '#7fb4d6'); box(x + 1, TY1 - 7, 102, 2, '#c4e4f5'); box(x + 1, TY1 - 1, 102, 6, '#39435e');
     for (let k = 20; k < 104; k += 20) box(x + k, TY1 - 7, 1, 12, INK);
   }
-  box(WORLD.x0, TY1, MX - 114 - WORLD.x0, 9, '#1c2234'); box(MX + 114, TY1, WORLD.x1 - MX - 114, 9, '#1c2234');
-  box(WORLD.x0, TY1, MX - 114 - WORLD.x0, 2, '#4a5573'); box(MX + 114, TY1, WORLD.x1 - MX - 114, 2, '#4a5573');
-  box(WORLD.x0, TY1 + 9, c.width, 60, '#232a3e');
-  return c;
+  box(FX0, TY1, MX - 114 - FX0, 9, '#1c2234'); box(MX + 114, TY1, FX1 - MX - 114, 9, '#1c2234');
+  box(FX0, TY1, MX - 114 - FX0, 2, '#4a5573'); box(MX + 114, TY1, FX1 - MX - 114, 2, '#4a5573');
+  box(FX0, TY1 + 9, c.width, 60, '#232a3e');
+  const o = out.getContext('2d'); o.imageSmoothingEnabled = false;
+  for (let i = 0; i < out.height; i++) { const y = i + WORLD.y0, k = widthAt(y); o.drawImage(c, unlean(WORLD.x0, y) - FX0, i, out.width / k, 1, 0, i, out.width, 1); }
+  return out;
 }
 
 // ── ADVERTISING BOARDS ────────────────────────────────────────────────────────
 const ADS = [['NAIJA 5S', '#0a8f4c', '#fff'], ['JOLLOF HOT!', '#e2492f', '#fff'], ['SUPER LEAGUE', '#f2c033', '#1c1917'], ['SUYA SPOT', '#7b2fb8', '#fff'], ['OKADA XPRESS', '#1f5fd0', '#fff'], ['EJE O!', '#f4f1e4', '#0a8f4c'], ['PUFF PUFF', '#e98b1b', '#fff'], ['ZOBO COLD', '#a11d4d', '#fff'], ['NO STOP!', '#1c2234', '#f2c033']];
 export function drawBoards(g, t, goalCol) {
-  const n = 9, x0 = TX0 + 4, w = Math.floor((TX1 - TX0 - 8) / n);
+  const n = 9, x0 = Math.round(lean(TX0 + 4, TOP)), w = Math.floor((lean(TX1 - 4, TOP) - x0) / n);
   for (let i = 0; i < n; i++) {
     const x = x0 + i * w, flash = Math.floor(t / 7 + i) & 1, [msg, bg, fg] = goalCol ? ['GOAL!', flash ? goalCol : '#f4f1e4', flash ? '#ffffff' : INK] : ADS[(Math.floor(t / 500) + i) % ADS.length];
     g.fillStyle = INK; g.fillRect(x, 6, w, 15); g.fillStyle = bg; g.fillRect(x + 1, 7, w - 2, 13); g.fillStyle = 'rgba(0,0,0,.22)'; g.fillRect(x + 1, 18, w - 2, 2);
@@ -226,7 +245,7 @@ export function buildCrowd(home, away) {
   const looks = { home: wardrobe(home), away: wardrobe(away) }; fans = [];
   const add = (x, y, team, kind, dir = 1) => fans.push({ x: x + Math.round(r() * 3 - 1), y, team, kind, dir, look: pick(looks[r() < .9 ? team : team === 'home' ? 'away' : 'home']), ph: r() * 6.28, seed: r(), flag: kind === 'top' && r() < .035 });
   for (let y = WORLD.y0 + 50; y <= 8; y += 14) for (let x = WORLD.x0 + 4 + (y / 14 & 1) * 6; x < WORLD.x1; x += 13) add(x, y, x < MX ? 'home' : 'away', 'top');
-  for (let y = 34; y < TY1 + 10; y += 15) for (let k = 0; k * 14 < WORLD.x1 - TX1 - 14; k++) { add(TX0 - 9 - k * 14, y + k % 3 * 5, 'home', 'side', 1); add(TX1 + 9 + k * 14, y + k % 3 * 5, 'away', 'side', -1); }
+  for (let y = 34; y < TY1 + 10; y += 15) for (let k = 0; ; k++) { const Y = y + k % 3 * 5, a = lean(TX0, Y) - 9 - k * 14; if (a < WORLD.x0 + 4) break; add(a, Y, 'home', 'side', 1); add(2 * MX - a, Y, 'away', 'side', -1); }
   for (let row = 0; row < 3; row++) for (let x = WORLD.x0 + 4 + row * 5; x < WORLD.x1; x += 13) add(x, TY1 + 38 + row * 12, x < MX ? 'home' : 'away', 'low');
   fans.sort((a, b) => a.y - b.y);
   // rows further back only show behind the phone controls: painted once, dimmed
@@ -263,27 +282,10 @@ export function drawCrowd(g, t, mood, sadTeam, view) {
     if (f.flag) { const w = Math.round(Math.sin(t * .09 + f.ph) * 2), X = Math.round(f.x) + 7, Y = f.y - 46; g.fillStyle = '#d9d2bd'; g.fillRect(X, Y, 1, 24); ['#0a8f4c', '#f4f1e4', '#0a8f4c'].forEach((c, i) => { g.fillStyle = c; g.fillRect(X + 1 + i * 5, Y + (i === 1 ? w : i === 2 ? -w : 0), 5, 9); }); }
   }
 }
-export function drawExtras(g, t) { extras.forEach(([x, a, lk, rate], i) => { shadow(g, x, 40, 6); sprite(g, 'small', lk, a, t / rate + i, x, 40); }); }
+export function drawExtras(g, t) { extras.forEach(([x, a, lk, rate], i) => { x = lean(x, 40); shadow(g, x, 40, 6); sprite(g, 'small', lk, a, t / rate + i, x, 40); }); }
 const MGR = { calm: ['idle_front', 16], celebrate: ['cheer_front', 5], disappointed: ['sad_front', 14], point: ['point_side', 14], clap: ['clap_front', 9] };
 export function drawManager(g, x, y, shirt, i, pose, t) { const [a, rate] = MGR[pose] ?? MGR.calm; shadow(g, x, y, 6); sprite(g, 'small', suit(shirt, i), a, t / rate, x, y, i === 1); }
 export function shadow(g, x, y, r = 7) { ellipse(g, x, y, r, 2, 'rgba(8,28,10,.38)'); }
-
-// ── GOALS ─────────────────────────────────────────────────────────────────────
-const POST = 44;   // a real crossbar is about 1.3 player heights up
-/** side -1 = left goal, 1 = right. bulge(y) pushes the net back; hot tints the frame when a shot is close. */
-export function drawGoal(g, side, bulge = () => 0, hot = false) {
-  const x0 = side < 0 ? PX : PX + PW - 2, top = MY - GH / 2, bot = MY + GH / 2, P = (d, y, z) => [x0 + side * d, y - z];
-  const prof = y => { const b = bulge(y); return [[0, POST], [7, POST - 2], [12 + b, POST * .5], [GD + 2 + b * .6, 0]]; };   // crossbar, roof, back, ground
-  g.fillStyle = 'rgba(8,28,10,.28)'; g.fillRect(side < 0 ? PX - GD - 2 : PX + PW, top, GD + 2, GH);
-  g.fillStyle = 'rgba(240,246,255,.5)';
-  for (let y = top; y <= bot; y += 4) { const p = prof(y); for (let i = 0; i < 3; i++) line(g, ...P(p[i][0], y, p[i][1]), ...P(p[i + 1][0], y, p[i + 1][1])); }
-  for (let k = 0; k <= 9; k++) { const u = k / 3, i = Math.min(2, Math.floor(u)), f = u - i; let last = null;
-    for (let y = top; y <= bot; y += 4) { const p = prof(y), q = P(p[i][0] + (p[i + 1][0] - p[i][0]) * f, y, p[i][1] + (p[i + 1][1] - p[i][1]) * f); if (last) line(g, ...last, ...q); last = q; } }
-  for (const y of [top, bot]) for (let z = 4; z < POST; z += 4) line(g, ...P(0, y, z), ...P(GD * (1 - z / POST) + 7 * z / POST, y, z));
-  const bar = (a, b, w, c) => { g.fillStyle = c; line(g, ...a, ...b, w); }, white = hot ? '#ffd84e' : '#ffffff';
-  bar(P(0, top, 0), P(0, top, POST), 3, INK); bar(P(0, top, POST), P(0, bot, POST), 3, INK); bar(P(0, bot, 0), P(0, bot, POST), 3, INK);
-  bar(P(0, top, 0), P(0, top, POST), 2, white); bar(P(0, top, POST), P(0, bot, POST), 2, white); bar(P(0, bot, 0), P(0, bot, POST), 2, white);
-}
 
 // ── CUTSCENES ─────────────────────────────────────────────────────────────────
 /** Full-screen scenes stop play; the others are a strip with a small picture. */
@@ -304,15 +306,97 @@ function caption(g, W, y, title, sub, col) {
   text(g, title, W / 2, y + 6, col, { size: 2 }); text(g, sub, W / 2, y + 25, '#f4f1e4');
 }
 const hero = (g, lk, a, k, x, y, flip) => { ellipse(g, x, y, 20, 3, 'rgba(8,28,10,.4)'); sprite(g, 'hero', lk, a, k, x, y, flip); };
+// ── THE WALK OUT: tunnel, the whole stadium, the two lines, the line-up ───────
+const SHOTS = [0, 135, 290, 430, 580];
+export const WALK_IN = SHOTS[4];
+const STEP = 3.6, PACE = 1.07;                                   // ticks per walk frame, and the ground one tick covers at that rhythm
+const dimmed = new Map();
+const dim = (lk, f, b = 0) => { const k = lk.key + f; if (!dimmed.has(k)) dimmed.set(k, { ...lk, key: k, parts: lk.parts.map(h => '#' + rgb(h).map((v, i) => Math.min(255, Math.round(v * f + (i === 2 ? b : 0))).toString(16).padStart(2, '0')).join('')) }); return dimmed.get(k); };
+const heroAt = (g, lk, a, k, x, y, s, flip) => { g.save(); g.translate(Math.round(x), Math.round(y)); g.scale(s, s); sprite(g, 'hero', lk, a, k, 0, 0, flip); g.restore(); };
+const REF = () => look(5, { build: 1, skin: '#7a4a28', hairCol: '#17110f', shirt: '#f2d21f', trim: '#20232f', shorts: '#20232f', sock: '#20232f' });
+const smooth = u => (u = Math.max(0, Math.min(1, u)), u * u * (3 - 2 * u));
+let bowl = null;
+/** The far side of the ground, floor to roof, painted once per fixture: three tiers and thousands of people. */
+function bigStand(W, hc, ac) {
+  const key = [W, hc, ac].join(); if (bowl?.key === key) return bowl;
+  const H = 420, c = mkCanvas(W + 40, H), g = c.getContext('2d'), r = rnd(41), w = W + 40, m = w / 2; c.key = key;
+  for (let y = 0; y < 120; y += 4) { g.fillStyle = `rgb(${8 + y * .10 | 0},${10 + y * .16 | 0},${26 + y * .34 | 0})`; g.fillRect(0, y, w, 4); }
+  for (let i = 0; i < 60; i++) { g.fillStyle = 'rgba(255,255,255,.5)'; g.fillRect(r() * w | 0, r() * 70 | 0, 1, 1); }
+  const bend = x => Math.round(((x - m) / m) ** 2 * 26);           // the bowl wraps round: ends sit higher and nearer
+  // roof: a deep steel lip with a row of lamps
+  for (let x = 0; x < w; x++) { const y = 74 - bend(x); g.fillStyle = '#0a0d18'; g.fillRect(x, y, 1, 30); g.fillStyle = '#39415a'; g.fillRect(x, y, 1, 2); g.fillStyle = '#1a2036'; g.fillRect(x, y + 12, 1, 1); if (x % 14 < 1) { g.fillStyle = '#39415a'; g.fillRect(x, y + 2, 1, 22); } if (x % 12 > 3) { g.fillStyle = '#fff6c9'; g.fillRect(x, y + 24, 1, 3); } }
+  const fan = ['#7a4a28', '#5d3820', '#8f5a34', '#4a2c18'];
+  [[104, 24, 2, .62], [172, 26, 3, .80], [262, 18, 4, 1]].forEach(([top, rows, s, lit], tier) => {
+    for (let j = 0; j < rows; j++) for (let x = (j & 1) * (s >> 1); x < w; x += s) {
+      const y = top + j * s - bend(x) * (1 - tier * .22) | 0, home = x < m - 12 || (x < m + 12 && r() < .5), q = r();
+      let col = q < .60 ? (home ? hc : ac) : q < .74 ? '#f4f1e4' : q < .86 ? fan[r() * 4 | 0] : '#1b2036';
+      const letter = tier === 1 && (home ? (x - j * 3) : (x + j * 3)) % 60; if (letter >= 0 && letter < 14 && tier === 1) col = home ? '#f4f1e4' : '#ffd84e';   // card display: slanted bars
+      const [R, G, B] = rgb(col), f = lit * (.72 + .28 * r());
+      g.fillStyle = `rgb(${R * f | 0},${G * f | 0},${B * f + 6 | 0})`; g.fillRect(x, y, s, s); if (s > 2 && r() < .55) { const [a, b, d] = rgb(fan[r() * 4 | 0]); g.fillStyle = `rgb(${a * f | 0},${b * f | 0},${d * f | 0})`; g.fillRect(x, y, s - 1, s >> 1); }
+      if (x % 74 < s) { g.fillStyle = `rgba(150,158,180,${.55 * lit})`; g.fillRect(x, y, s, s); }                  // stairways
+    }
+    for (let x = 0; x < w; x++) { const y = top + rows * s - bend(x) * (1 - tier * .22) | 0; g.fillStyle = INK; g.fillRect(x, y, 1, 14); g.fillStyle = tier === 2 ? '#0a8f4c' : '#2b3352'; g.fillRect(x, y + 1, 1, 8); if (tier < 2 && (x >> 3) % 9 < 6) { g.fillStyle = x < m ? hc : ac; g.fillRect(x, y + 3, 1, 4); } }
+  });
+  // pitch side
+  for (let y = 340; y < H; y++) { const v = (y - 340) / 80; g.fillStyle = Math.floor(v * v * 3 + v * 5) & 1 ? '#4ba440' : '#419638'; g.fillRect(0, y, w, 1); }
+  g.fillStyle = '#c98a52'; g.fillRect(0, 334, w, 7);
+  // tunnel mouth
+  g.fillStyle = INK; g.fillRect(m - 25, 300, 50, 40); g.fillStyle = '#5b6470'; g.fillRect(m - 25, 298, 50, 3); g.fillStyle = '#05070d'; g.fillRect(m - 21, 304, 42, 36); g.fillStyle = '#fff6c9'; g.fillRect(m - 14, 304, 28, 1);
+  return bowl = c;
+}
+function lights(g, W, H, t, y0) {                                  // slow searchlights and camera flashes
+  g.save(); g.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 4; i++) { const x = W * (.12 + i * .253), a = Math.sin(t / 46 + i * 1.9) * .5, L = H * 1.5; g.fillStyle = 'rgba(150,170,255,.055)'; for (const w of [.10, .05]) { g.beginPath(); g.moveTo(x, y0); g.lineTo(x + Math.sin(a - w) * L, y0 + Math.cos(a - w) * L); g.lineTo(x + Math.sin(a + w) * L, y0 + Math.cos(a + w) * L); g.fill(); } }
+  g.restore();
+}
+function flashes(g, W, y0, y1, t, n) { for (let i = 0; i < n; i++) { const h = hash(i * 31 + (Math.floor(t / 5) + i * 3 >> 2) * 977); if (h % 5) continue; const x = h % W, y = y0 + (h >>> 7) % (y1 - y0); g.fillStyle = '#fff'; g.fillRect(x - 1, y, 3, 1); g.fillRect(x, y - 1, 1, 3); } }
+function walkIn(g, W, H, c, fansOf) {
+  const { age, home, away } = c, n = SHOTS.findLastIndex(s => age >= s), s = Math.min(3, n), t = age - SHOTS[s], len = SHOTS[s + 1] - SHOTS[s], cxm = Math.round(W / 2), hc = home[0].parts[2], ac = away[0].parts[2], gold = '#ffd84e';
+  if (s === 0) {                                                   // behind them in the dark, walking at the light
+    const u = t / len, e = u * u, ow = Math.round(34 + u * 30 + e * W * .34), oh = Math.round(30 + u * 20 + e * H * .34), hy = Math.round(H * .40), L = cxm - ow, R0 = cxm + ow, top = hy - oh, bot = hy + Math.round(oh * .72);
+    g.fillStyle = '#0b0e18'; g.fillRect(0, 0, W, H);
+    const quad = (a, b, d, f, col) => { g.fillStyle = col; g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.lineTo(...d); g.lineTo(...f); g.fill(); };
+    quad([0, -40], [L, top], [L, bot], [0, H + 60], '#1a2034'); quad([W, -40], [R0, top], [R0, bot], [W, H + 60], '#161b2d'); quad([0, H + 60], [L, bot], [R0, bot], [W, H + 60], '#23293c');
+    for (let i = 0; i < 9; i++) {                                    // lamps, ribs and floor joints slide past
+      const z = ((i - t / 26) % 9 + 9) % 9, k = 1 / (1 + z * .62), X = v => cxm + (v < 0 ? -1 : 1) * (ow + (W * .62 - ow) * k), y0 = top + (-46 - top) * k, y1 = bot + (H + 50 - bot) * k, a = Math.min(1, k * 1.6);
+      g.fillStyle = `rgba(6,8,16,${.75 * a})`; for (const d of [-1, 1]) g.fillRect(Math.round(X(d)), Math.round(y0), Math.max(1, Math.round(5 * k)) * -d, Math.round(y1 - y0));
+      g.fillStyle = `rgba(6,8,16,${.5 * a})`; g.fillRect(Math.round(X(-1)), Math.round(y1), Math.round(X(1) - X(-1)), Math.max(1, Math.round(3 * k)));
+      g.fillStyle = `rgba(255,240,190,${.9 * a})`; const lw = Math.round(34 * k + 3); g.fillRect(cxm - lw, Math.round(y0 + 10 * k), lw * 2, Math.max(1, Math.round(4 * k)));
+      g.fillStyle = hc; g.fillRect(Math.round(X(-1) + 6 * k), Math.round(y0 + (y1 - y0) * .55), Math.round(16 * k), Math.round(5 * k) + 1); g.fillStyle = ac; g.fillRect(Math.round(X(1) - 22 * k), Math.round(y0 + (y1 - y0) * .55), Math.round(16 * k), Math.round(5 * k) + 1);
+    }
+    g.save(); g.beginPath(); g.rect(L, top, ow * 2, bot - top); g.clip(); const b = bigStand(W, hc, ac), z = .42 + u * .4; g.drawImage(b, 0, 90, b.width, 330, cxm - b.width * z / 2, bot - 330 * z + 20, b.width * z, 330 * z); flashes(g, W, top, bot, t, 30); g.fillStyle = `rgba(255,250,225,${.42 - u * .3})`; g.fillRect(L, top, ow * 2, bot - top); g.restore();
+    g.save(); g.globalCompositeOperation = 'lighter'; for (let i = 0; i < 4; i++) { g.fillStyle = 'rgba(255,240,200,.05)'; quad([L - i * 9, bot], [R0 + i * 9, bot], [cxm + ow * (1.7 + i * .35), H], [cxm - ow * (1.7 + i * .35), H], 'rgba(255,240,200,.05)'); } g.restore();
+    for (let i = 4; i >= 0; i--) {                                   // two lines, far to near, dark against the glare
+      const k = 1.45 / (1 + i * .42), y = bot + (H + 34 - bot) * Math.min(1.1, k * .82) , gap = 20 + 34 * k;
+      for (const [d, team] of [[-1, home], [1, away]]) { const x = cxm + d * gap, lk = dim(team[(4 - i) % team.length], .34 + i * .07 + u * .22, 10); ellipse(g, x, y + 1, 17 * k, 3 * k, 'rgba(0,0,0,.45)'); heroAt(g, lk, 'walk_back', t / STEP + i * 5 + (d > 0 ? 8 : 0), x, y, k); }
+    }
+  } else if (s === 1) {                                            // the size of the place: roof first, then down to eleven tiny figures
+    const b = bigStand(W, hc, ac), y = Math.round(smooth((t - 14) / (len - 50)) * (b.height - H)), sx = Math.round(20 + Math.sin(t / 60) * 8);
+    g.drawImage(b, -sx, -y); flashes(g, W, 104 - y, 330 - y, t, 60); lights(g, W, H, t, 84 - y);
+    for (let i = 10; i >= 0; i--) { const go = (t - i * 14) * .56, py = 338 + Math.max(0, go) - y; if (go > 0) for (const [d, team] of [[-1, home], [1, away]]) { const x = cxm + 20 - sx + d * (8 + Math.min(18, go * .35)); g.save(); g.translate(Math.round(x), Math.round(py)); g.scale(.5, .5); ellipse(g, 0, 0, 7, 2, 'rgba(8,28,10,.5)'); sprite(g, 'small', i ? team[(i - 1) % team.length] : REF(), 'walk_front', t / 4 + i * 3, 0, 0); g.restore(); } }
+  } else if (s === 2) {                                            // alongside them: the pace of the camera is the pace of their feet
+    const pan = t * PACE + 260; backdrop(g, W, H, t, [...fansOf('home'), ...fansOf('away')], .8, pan); flashes(g, W, 26, H - 80, t, 26); lights(g, W, H, t, 0);
+    const row = (team, y, off, col) => { for (let i = 6; i >= -1; i--) { const x = W * .68 - i * 62 + off + Math.sin(t / 90) * 6, lk = i < 0 ? REF() : team[i % team.length]; hero(g, lk, 'walk_side', t / STEP + (i + 2) * 5 + off, x, y); if (i < 0 && off === 0) drawBall(g, x + 13, y, 41 + Math.round(Math.abs(Math.sin(t / 29 * Math.PI))), 0); } };
+    row(away, H - 40, 22); row(home, H - 14, 0);
+  } else {                                                         // the line-up
+    const b = bigStand(W, hc, ac), line = [...home].reverse().concat([REF()], away), gap = 38, from = (line.length - 1) * gap / 2, go = smooth(t / (len - 20)), camX = -from * .72 + go * from * 1.44;
+    g.drawImage(b, -20 - Math.round(camX * .05), -(b.height - H)); flashes(g, W, 0, H - 90, t, 40);
+    for (let y = H - 54; y < H; y += 9) { g.fillStyle = (y - H + 54) / 9 & 1 ? '#4ba440' : '#419638'; g.fillRect(0, y, W, 9); }
+    g.fillStyle = 'rgba(255,255,255,.75)'; g.fillRect(0, H - 9, W, 2);
+    line.forEach((lk, i) => { const x = cxm + i * gap - from - camX; if (x > -30 && x < W + 30) hero(g, lk, 'idle_front', t / 14 + i * 3, x, H - 12 + (i & 1)); });
+    lights(g, W, H, t, 0); drawBall(g, cxm + home.length * gap - from - camX, H - 4, 0, 0);
+  }
+  if (s === 3) caption(g, W, 16, c.title, c.sub, '#6effc1'); else if (s === 1 && t > 40) { const a = Math.min(1, (t - 40) / 14); g.globalAlpha = a; text(g, c.sub, cxm, 14, '#f4f1e4'); g.globalAlpha = 1; }
+  g.fillStyle = INK; const bar = s === 3 ? 0 : 10; g.fillRect(0, 0, W, bar); g.fillRect(0, H - bar, W, bar);   // widescreen bars
+  if (age > 40) text(g, 'SHOOT: SKIP', W - 6, H - (bar ? 9 : 12), '#b9bccb', { align: 'right' });
+  const cut = Math.max(0, 1 - t / 8, s === 3 ? 1 - (len - t) / 10 : 0); if (cut > 0) { g.fillStyle = s === 1 && t < 8 ? `rgba(255,250,230,${cut})` : `rgba(10,12,20,${cut})`; g.fillRect(0, 0, W, H); }   // out of the tunnel into white light
+}
 /** c: {kind, age, duration, title, sub, home[], away[], star, team, variant} where home/away/star are looks. */
 export function drawScene(g, W, H, c) {
   const { kind, age: t, home, away } = c, f = H - 18, crowd = [...new Set(fans.slice(0, 60).map(f => f.look))], fansOf = team => fans.filter(f => f.team === team).slice(0, 24).map(f => f.look);
   const won = c.team === 'away' ? away : home, lost = c.team === 'away' ? home : away, gold = '#ffd84e';
-  if (kind === 'walkIn') {
-    backdrop(g, W, H, t, [...fansOf('home'), ...fansOf('away')], .55);
-    const go = Math.min(1, t / 66), arrived = go >= 1;
-    for (let i = 3; i >= 0; i--) for (const [s, team] of [[-1, home], [1, away]]) { const x = W / 2 + s * (34 + i * 42 + (1 - go) * W * .55); hero(g, team[i % team.length], arrived ? 'idle_side' : 'walk_side', arrived ? t / 11 + i * 2 : t / 4 + i * 3, x, f - 4 + (i & 1) * 8, s > 0); }
-  } else if (kind === 'goal') {
+  if (kind === 'walkIn') { walkIn(g, W, H, c, fansOf); return; }
+  if (kind === 'goal') {
     const run = Math.min(t, 34), pan = run * 3.2 + 400; backdrop(g, W, H, t, fansOf(c.team ?? 'home'), 1, pan);
     const cel = ['flip_side', 'knees_side', 'cheer_front'][c.variant % 3], ct = t - 34;
     for (let i = 0; i < 2; i++) { const late = Math.max(0, 1 - Math.max(0, t - 30 - i * 10) / 26), x = W / 2 - 52 - i * 40 - late * W * .5; hero(g, won[(i + 1) % won.length], late > 0 ? 'sprint_side' : 'cheer_side', late > 0 ? t / 2.4 + i * 4 : t / 5 + i * 3, x, f - 6 + i * 9); }
@@ -323,7 +407,7 @@ export function drawScene(g, W, H, c) {
     for (let i = 0; i < 70; i++) { const h = hash(i * 7919); g.fillStyle = [c.colour, gold, '#ffffff', '#0a8f4c'][i & 3]; g.fillRect(Math.round((h % W) + Math.sin(t * .1 + i) * 5), (h % 977 + t * (1 + (i % 5) * .3)) % (H + 20) - 10 | 0, 2, (t + i * 3 >> 3) & 1 ? 2 : 1); }
   } else if (kind === 'halfTime') {
     backdrop(g, W, H, t, crowd, .12);
-    for (let i = 0; i < 6; i++) hero(g, (i & 1 ? away : home)[(i >> 1) + 1], 'walk_side', t / 4.5 + i * 4, W * .9 - i * 44 - t * .8, f - 4 + (i % 3) * 5, true);
+    for (let i = 0; i < 6; i++) hero(g, (i & 1 ? away : home)[(i >> 1) + 1], 'walk_side', t / 3.6 + i * 5, W * .9 - i * 44 - t * 1.07, f - 4 + (i % 3) * 5, true);
   } else {
     backdrop(g, W, H, t, c.team ? fansOf(c.team) : crowd, c.team ? 1 : .15);
     if (c.team) { for (const i of [3, 1, 2, 0]) hero(g, won[i % won.length], i === 3 ? 'clap_front' : 'cheer_front', i === 3 ? t / 8 : t / 5 + i * 3, W / 2 + [-20, -66, 28, 74][i], f - (i & 1 ? 8 : 0)); hero(g, lost[1], 'sad_side', t / 14, W - 26, f - 2); hero(g, lost[2], 'sad_front', t / 14, 24, f - 2); }

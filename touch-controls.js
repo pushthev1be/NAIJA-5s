@@ -14,6 +14,8 @@
 
 export const stick = { active: false, dx: 0, dy: 0, sprint: false };
 
+import { SAVE } from './career.js';
+
 export const isTouchDevice =
   'ontouchstart' in window || navigator.maxTouchPoints > 0;
 
@@ -25,12 +27,13 @@ const MIN_PRESS_MS = 60;   // keep quick taps down long enough for the game loop
 const LAYOUT_KEY = 'naija5s.touchLayout.v1';
 const SIZE_MIN = 0.7, SIZE_MAX = 1.6, SIZE_STEP = 0.1;
 const OP_MIN = 0.3, OP_STEP = 0.1;
-const MOVABLE = ['cross', 'square'];   // ○ (menu BACK) shares □'s spot
+const MOVABLE = ['cross', 'square', 'skill'];   // ○ (menu BACK) shares □'s spot
 
 const GLYPH = {
   circle:   '<circle cx="12" cy="12" r="7.5" />',
   cross:    '<path d="M5 5L19 19M19 5L5 19" />',
   square:   '<rect x="5" y="5" width="14" height="14" />',
+  camera:   '<path d="M3 7h4l2-3h6l2 3h4v13H3z" /><circle cx="12" cy="13" r="4" />',
 };
 
 const CSS = `
@@ -54,6 +57,7 @@ const CSS = `
 .tc-pill.on{transform:scale(.95)}
 .tc-btn.hide{display:none}
 .tc-btn svg{width:46%;height:46%;fill:none;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;overflow:visible}
+.tc-pill svg{width:26px;height:26px;stroke:#fff;stroke-width:2}
 .tc-cap{position:absolute;top:100%;margin-top:3px;font-size:6px;color:rgba(255,255,255,.75);text-shadow:0 1px 2px #000;white-space:nowrap}
 
 #tc-pad{position:absolute;width:0;height:0;right:calc(var(--b)*0.6 + 40px + env(safe-area-inset-right));bottom:calc(var(--b)*0.6 + 44px + env(safe-area-inset-bottom))}
@@ -61,6 +65,8 @@ const CSS = `
 #tc-pad #tc-cross{left:0;top:0}
 #tc-pad #tc-square,#tc-pad #tc-circle{left:calc(var(--b)*-1.35);top:calc(var(--b)*0.2)}
 #tc.editing #tc-circle{display:none !important}
+#tc-pad #tc-skill{left:calc(var(--b)*-0.62);top:calc(var(--b)*-0.98)}
+#tc-skill{width:calc(var(--b)*.8);height:calc(var(--b)*.8);font-size:7px;color:#fde047}
 #tc-cross{width:calc(var(--b)*1.15);height:calc(var(--b)*1.15)}
 #tc-circle svg{stroke:#ff5f6f}
 #tc-cross svg{stroke:#7fa9ff}
@@ -94,6 +100,16 @@ const CSS = `
 
 #tc-rotate{position:fixed;inset:0;z-index:20;display:none;align-items:center;justify-content:center;flex-direction:column;gap:18px;background:#050A05;color:#fde047;font-family:'Press Start 2P',monospace;font-size:12px;text-align:center;line-height:1.8;padding:24px}
 @media (orientation:portrait){#tc-rotate.touch{display:flex}}
+#tc-home{position:fixed;inset:0;z-index:21;display:flex;align-items:center;justify-content:center;gap:28px;background:#0a7a43;color:#fffdf2;font-family:'Press Start 2P',monospace;font-size:11px;line-height:1.7;padding:max(16px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left));touch-action:manipulation}
+#tc-home img{width:84px;height:84px;border:3px solid #fffdf2;image-rendering:pixelated;display:block;margin:0 auto 12px}
+#tc-home .head{text-align:center;max-width:250px}
+#tc-home b{display:block;font-weight:400;font-size:14px;color:#ffe14a;margin-bottom:8px}
+#tc-home ol{list-style:none;display:flex;flex-direction:column;gap:12px;max-width:330px}
+#tc-home li{display:flex;align-items:center;gap:12px}
+#tc-home li i{flex:none;width:32px;height:32px;display:grid;place-items:center;font-style:normal;background:#06331d;border:2px solid #fffdf2}
+#tc-home small{display:block;font-size:8px;color:#bfe8cf;margin-top:10px}
+#tc-home button{font:inherit;padding:12px 14px;margin-top:16px;min-height:44px;background:#e8b62c;color:#10131c;border:3px solid #fffdf2;border-radius:0}
+@media (orientation:portrait){#tc-home{flex-direction:column}}
 `;
 
 // id, glyph/label, key code per mode, caption per mode ({play, menu, paused})
@@ -108,11 +124,12 @@ const BUTTONS = [
   { id: 'square', glyph: 'square', face: true,
     code: { mine: 'KeyE', loose: 'Tab', theirs: 'Tab' },
     cap:  { mine: 'PASS', loose: 'SWITCH', theirs: 'SWITCH' } },
+  { id: 'skill', label: 'SKILL', face: true, code: { mine: 'KeyE+Space' }, cap: {} },   // SQUARE + X in one thumb press
   { id: 'circle', glyph: 'circle', face: true, code: { menu: 'Escape' }, cap: { menu: 'BACK' } },
   { id: 'options', label: 'OPTIONS', pill: true,
     code: { mine: 'Escape', loose: 'Escape', theirs: 'Escape', paused: 'Escape' },
     cap:  { mine: 'PAUSE', loose: 'PAUSE', theirs: 'PAUSE', paused: 'RESUME' } },
-  { id: 'view', label: 'VIEW', pill: true,
+  { id: 'view', glyph: 'camera', pill: true,
     code: { mine: 'TouchView', loose: 'TouchView', theirs: 'TouchView' }, cap: {} },
   { id: 'share',  label: 'SHARE', pill: true, code: { paused: 'Backspace' }, cap: { paused: 'QUIT' } },
 ];
@@ -134,6 +151,38 @@ function saveLayout() {
   try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch { /* not persisted */ }
 }
 
+// Asks phone players to put the game on their home screen, where it opens without the browser's bars.
+// Comes back on later visits, three times at most, and never once it runs from the home screen.
+const HOME_KEY = 'naija5s-home-tip';
+export const onHomeScreen = () => !!navigator.standalone || matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
+let installPrompt = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; document.getElementById('tc-home')?.classList.add('ready'); });
+function homeScreenTip() {
+  let seen = 0; try { seen = +localStorage.getItem(HOME_KEY) || 0; } catch { /* private mode */ }
+  if (!isTouchDevice || onHomeScreen() || seen >= 3) return;
+  const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || /Macintosh/.test(ua), inApp = ios && !/Safari\//.test(ua);
+  const share = '<svg width="18" height="20" viewBox="0 0 18 20" fill="none" stroke="#fffdf2" stroke-width="2"><path d="M5 7H2v11h14V7h-3M9 13V2M5 5l4-4 4 4"/></svg>';
+  const steps = ios
+    ? [...(inApp ? [['!', 'OPEN THIS PAGE IN SAFARI FIRST']] : []), [share, 'TAP SHARE<br><small style="margin:0">NOT THERE? TAP ... FIRST</small>'], ['+', 'TAP ADD TO HOME SCREEN'], ['>', 'OPEN NAIJA 5S FROM YOUR HOME SCREEN']]
+    : [['<svg width="4" height="18" fill="#fffdf2"><path d="M0 0h4v4H0zM0 7h4v4H0zM0 14h4v4H0z"/></svg>', 'OPEN THE BROWSER MENU'], ['+', 'TAP ADD TO HOME SCREEN OR INSTALL'], ['>', 'OPEN NAIJA 5S FROM YOUR HOME SCREEN']];
+  // An iPhone keeps home screen saves apart from the browser's, so say so to anyone with a career going
+  let career = false; try { career = !!localStorage.getItem(SAVE); } catch { /* private mode */ }
+  const el = document.createElement('div'); el.id = 'tc-home';
+  el.innerHTML = `<div class="head"><img src="./icon-180.png" alt=""><b>FOR THE BEST EXPERIENCE</b>ADD THE GAME TO YOUR HOME SCREEN<small>IT OPENS IN FULL SCREEN, WITH NO BROWSER BARS</small></div>
+    <div><ol>${steps.map(([k, s]) => `<li><i>${k}</i><span>${s}</span></li>`).join('')}</ol>${ios && career ? '<small>YOUR CAREER HERE STAYS IN THE BROWSER. THE HOME SCREEN GAME STARTS A NEW ONE.</small>' : ''}<button type="button">PLAY IN BROWSER</button></div>`;
+  for (const n of ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'mousedown', 'mouseup', 'click']) el.addEventListener(n, e => e.stopPropagation());   // nothing behind it gets pressed
+  const shut = () => { el.remove(); try { localStorage.setItem(HOME_KEY, seen + 1); } catch { /* private mode */ } };
+  el.querySelector('button').addEventListener('click', shut);
+  if (!ios) {   // Android can offer its own install box; use it as soon as the browser allows
+    const add = document.createElement('button'); add.type = 'button'; add.textContent = 'ADD IT NOW'; add.style.cssText = 'margin-right:10px;display:none';
+    el.querySelector('button').before(add);
+    const show = () => { if (installPrompt) add.style.display = ''; };
+    show(); new MutationObserver(show).observe(el, { attributes: true, attributeFilter: ['class'] });
+    add.addEventListener('click', async () => { installPrompt?.prompt(); const r = await installPrompt?.userChoice; installPrompt = null; add.style.display = 'none'; if (r?.outcome === 'accepted') shut(); });
+  }
+  document.body.appendChild(el);
+}
+
 export function initTouchControls(K, onFirstTouch) {
   const style = document.createElement('style');
   style.textContent = CSS;
@@ -144,6 +193,7 @@ export function initTouchControls(K, onFirstTouch) {
   rotate.innerHTML = '<div style="font-size:40px">⟳</div>ROTATE YOUR PHONE<br>TO LANDSCAPE';
   document.body.appendChild(rotate);
   if (isTouchDevice) rotate.classList.add('touch');
+  homeScreenTip();
 
   if (!isTouchDevice) return;
 
@@ -162,6 +212,7 @@ export function initTouchControls(K, onFirstTouch) {
   addEventListener('contextmenu', e => e.preventDefault());
   setupAutoFullscreen();
 
+  const keys = (code, on) => { for (const k of code.split('+')) K[k] = on; };
   for (const def of BUTTONS) {
     const b = document.createElement('div');
     b.id = 'tc-' + def.id;
@@ -183,10 +234,10 @@ export function initTouchControls(K, onFirstTouch) {
       if (!code) return;
       b.setPointerCapture?.(e.pointerId);
       clearTimeout(timer);
-      if (held && held !== code) K[held] = false;
+      if (held && held !== code) keys(held, false);
       held = code;
       downAt = performance.now();
-      K[code] = true;
+      keys(code, true);
       b.classList.add('on');
     };
     const release = () => {
@@ -194,7 +245,7 @@ export function initTouchControls(K, onFirstTouch) {
       if (!held) return;
       const code = held;
       clearTimeout(timer);
-      timer = setTimeout(() => { K[code] = false; if (held === code) held = null; },
+      timer = setTimeout(() => { keys(code, false); if (held === code) held = null; },
         Math.max(0, MIN_PRESS_MS - (performance.now() - downAt)));
     };
     b.addEventListener('pointerdown', press);
@@ -289,6 +340,13 @@ export function setTouchMode(m, ctx) {
   const next = m === 'play' ? (ctx?.mine ? 'mine' : ctx?.theirs ? 'theirs' : 'loose') : m;
   if (next === mode) return;
   mode = next;
+  applyMode();
+}
+
+/** The camera button carries the name of the view in use. */
+export function setViewLabel(name) {
+  const cap = BUTTONS.find(b => b.id === 'view').cap;
+  for (const m of PLAY) cap[m] = name;
   applyMode();
 }
 
