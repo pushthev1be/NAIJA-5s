@@ -1,5 +1,5 @@
 // ── Naija 5s — On-screen touch controls (mobile / tablet) ────────────────────
-// PlayStation-style prompts (× □ R2, ○ for menu BACK, OPTIONS, SHARE). Buttons write into
+// PlayStation-style prompts (× □, ○ for menu BACK, OPTIONS, SHARE). Buttons write into
 // the same key map the keyboard uses, so every menu and gameplay path works
 // unchanged. The joystick is analog and read via `stick`.
 //
@@ -12,18 +12,20 @@
 // selected control, set overall opacity, pick a floating or fixed joystick,
 // or reset. The layout is saved per browser.
 
-export const stick = { active: false, dx: 0, dy: 0 };
+export const stick = { active: false, dx: 0, dy: 0, sprint: false };
 
 export const isTouchDevice =
   'ontouchstart' in window || navigator.maxTouchPoints > 0;
 
-const STICK_R = 60;        // px the knob can travel from the base (at size 1)
+const STICK_R = 52;        // px the knob can travel from the base (at size 1)
 const DEADZONE = 0.18;
+// Push past the edge of the stick to sprint. Two thresholds, so it never flickers.
+const SPRINT_ON = 1.2, SPRINT_OFF = 1.02, REACH = 1.4;
 const MIN_PRESS_MS = 60;   // keep quick taps down long enough for the game loop to see them
 const LAYOUT_KEY = 'naija5s.touchLayout.v1';
 const SIZE_MIN = 0.7, SIZE_MAX = 1.6, SIZE_STEP = 0.1;
 const OP_MIN = 0.3, OP_STEP = 0.1;
-const MOVABLE = ['cross', 'square', 'r2'];   // ○ (menu BACK) shares □'s spot
+const MOVABLE = ['cross', 'square'];   // ○ (menu BACK) shares □'s spot
 
 const GLYPH = {
   circle:   '<circle cx="12" cy="12" r="7.5" />',
@@ -34,17 +36,21 @@ const GLYPH = {
 const CSS = `
 #tc{--b:clamp(48px,15vmin,76px);--d:calc(var(--b)*0.9);--op:1;position:fixed;inset:0;pointer-events:none;z-index:10;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;font-family:'Press Start 2P',monospace}
 #tc *{touch-action:none}
-#tc-zone{position:absolute;left:0;top:18%;width:45%;height:82%;pointer-events:auto}
+#tc-zone{position:absolute;left:0;top:18%;width:34%;height:82%;pointer-events:auto}
 #tc-base,#tc-knob{position:absolute;border-radius:50%;pointer-events:none;transform:translate(-50%,-50%);display:none;opacity:var(--op)}
-#tc-base{width:${STICK_R * 2}px;height:${STICK_R * 2}px;background:rgba(20,22,27,.45);border:2px solid rgba(255,255,255,.22);box-shadow:inset 0 0 18px rgba(0,0,0,.6)}
-#tc-knob{width:56px;height:56px;background:radial-gradient(circle at 40% 35%,#4a4f5a,#23262d);border:2px solid rgba(255,255,255,.35);box-shadow:0 2px 6px rgba(0,0,0,.6)}
+#tc-base{width:${STICK_R * 2}px;height:${STICK_R * 2}px;background:rgba(20,22,27,.16);border:2px solid rgba(255,255,255,.3)}
+#tc-knob{width:48px;height:48px;background:rgba(35,38,45,.5);border:2px solid rgba(255,255,255,.5)}
+#tc-ring{position:absolute;border-radius:50%;pointer-events:none;transform:translate(-50%,-50%);display:none;opacity:var(--op);border:3px dashed rgba(255,255,255,.28);transition:border-color .1s,box-shadow .1s}
+#tc-ring.on{border:3px solid rgba(253,224,71,.8)}
+#tc-ring::after{content:'SPRINT';position:absolute;left:50%;top:-14px;transform:translateX(-50%);font-size:6px;color:rgba(255,255,255,.6)}
+#tc-ring.on::after{color:#fde047}
 #tc-hint{position:absolute;left:calc(36px + env(safe-area-inset-left));bottom:calc(28px + env(safe-area-inset-bottom));width:${STICK_R * 2}px;height:${STICK_R * 2}px;border-radius:50%;border:2px dashed rgba(255,255,255,.18);pointer-events:none;display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,.3);font-size:9px;opacity:var(--op)}
 #tc-hint.custom{bottom:auto;transform:translate(-50%,-50%)}
 
-.tc-btn{position:absolute;pointer-events:auto;display:flex;align-items:center;justify-content:center;color:#e8e8ea;background:rgba(24,26,32,.72);border:2px solid rgba(255,255,255,.2);box-shadow:inset 0 -3px 0 rgba(0,0,0,.35),0 2px 6px rgba(0,0,0,.45);transition:transform .05s,background .05s;opacity:var(--op)}
+.tc-btn{position:absolute;pointer-events:auto;display:flex;align-items:center;justify-content:center;color:#e8e8ea;background:rgba(24,26,32,.42);border:2px solid rgba(255,255,255,.2);box-shadow:inset 0 -3px 0 rgba(0,0,0,.35),0 2px 6px rgba(0,0,0,.45);transition:transform .05s,background .05s;opacity:var(--op)}
 .tc-btn.on{background:rgba(70,76,90,.85)}
-.tc-face,#tc-r2{transform:translate(-50%,-50%) scale(var(--s,1))}
-.tc-face.on,#tc-r2.on{transform:translate(-50%,-50%) scale(calc(var(--s,1)*.92))}
+.tc-face{transform:translate(-50%,-50%) scale(var(--s,1))}
+.tc-face.on{transform:translate(-50%,-50%) scale(calc(var(--s,1)*.92))}
 .tc-pill.on{transform:scale(.95)}
 .tc-btn.hide{display:none}
 .tc-btn svg{width:46%;height:46%;fill:none;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;overflow:visible}
@@ -54,23 +60,25 @@ const CSS = `
 .tc-face{width:var(--b);height:var(--b);border-radius:50%}
 #tc-pad #tc-cross{left:0;top:0}
 #tc-pad #tc-square,#tc-pad #tc-circle{left:calc(var(--b)*-1.35);top:calc(var(--b)*0.2)}
-#tc-pad #tc-r2{left:calc(var(--b)*0.1);top:calc(var(--b)*-1.35)}
 #tc.editing #tc-circle{display:none !important}
 #tc-cross{width:calc(var(--b)*1.15);height:calc(var(--b)*1.15)}
 #tc-circle svg{stroke:#ff5f6f}
 #tc-cross svg{stroke:#7fa9ff}
 #tc-square svg{stroke:#f08ad2}
-#tc-r2{width:calc(var(--b)*1.1);height:max(44px,calc(var(--b)*.62));border-radius:10px 10px 8px 8px;font-size:11px}
 
 .tc-pill{height:44px;min-width:64px;padding:0 10px;border-radius:22px;top:calc(8px + env(safe-area-inset-top));font-size:6px;letter-spacing:1px}
 #tc-share{left:calc(8px + env(safe-area-inset-left))}
 #tc-options{left:calc(84px + env(safe-area-inset-left))}
 #tc-layout{left:calc(8px + env(safe-area-inset-left))}
+#tc:not([data-mode=paused]) #tc-options{left:calc(8px + env(safe-area-inset-left))}
+#tc-view{right:calc(8px + env(safe-area-inset-right))}
+#tc.has-full #tc-view{right:calc(84px + env(safe-area-inset-right))}
 #tc[data-mode=paused] #tc-layout{left:calc(160px + env(safe-area-inset-left))}
 #tc-full{right:calc(8px + env(safe-area-inset-right))}
 
 /* ── layout editor ── */
 #tc.editing{pointer-events:auto;background:rgba(0,0,0,.45)}
+#tc[data-mode=front] #tc-zone,#tc[data-mode=front] #tc-hint,#tc[data-mode=tap] #tc-zone,#tc[data-mode=tap] .tc-pill,#tc[data-mode=tap] #tc-hint{display:none !important}
 #tc.editing #tc-zone,#tc.editing .tc-pill{display:none !important}
 #tc.editing .tc-btn.hide{display:flex}
 #tc.editing #tc-hint{pointer-events:auto;display:flex !important;border-color:rgba(255,255,255,.6);color:#fff}
@@ -90,7 +98,7 @@ const CSS = `
 
 // id, glyph/label, key code per mode, caption per mode ({play, menu, paused})
 // In a match the buttons are context-sensitive (like FC Mobile's attack/defend
-// sets), so only × □ R2 are needed. State: 'mine' (we have the ball),
+// sets), so only × and □ are needed; sprinting is on the stick. State: 'mine' (we have the ball),
 // 'loose', 'theirs' (they have it); plus 'menu' and 'paused'.
 const PLAY = ['mine', 'loose', 'theirs'];
 const BUTTONS = [
@@ -101,19 +109,18 @@ const BUTTONS = [
     code: { mine: 'KeyE', loose: 'Tab', theirs: 'Tab' },
     cap:  { mine: 'PASS', loose: 'SWITCH', theirs: 'SWITCH' } },
   { id: 'circle', glyph: 'circle', face: true, code: { menu: 'Escape' }, cap: { menu: 'BACK' } },
-  { id: 'r2',     label: 'R2',
-    code: { mine: 'ShiftLeft', loose: 'ShiftLeft', theirs: 'ShiftLeft' },
-    cap:  { mine: 'SPRINT', loose: 'SPRINT', theirs: 'SPRINT' } },
   { id: 'options', label: 'OPTIONS', pill: true,
     code: { mine: 'Escape', loose: 'Escape', theirs: 'Escape', paused: 'Escape' },
     cap:  { mine: 'PAUSE', loose: 'PAUSE', theirs: 'PAUSE', paused: 'RESUME' } },
+  { id: 'view', label: 'VIEW', pill: true,
+    code: { mine: 'TouchView', loose: 'TouchView', theirs: 'TouchView' }, cap: {} },
   { id: 'share',  label: 'SHARE', pill: true, code: { paused: 'Backspace' }, cap: { paused: 'QUIT' } },
 ];
 
 let mode = 'menu';
 let editing = false;
 const btnEls = {};
-let root, pad, hint, base, knob, ed;
+let root, pad, hint, ring, base, knob, ed;
 
 // layout: { opacity, stick:{x,y,s,fixed}, controls:{id:{x,y,s}} } — x/y are viewport fractions
 let layout = loadLayout();
@@ -142,10 +149,11 @@ export function initTouchControls(K, onFirstTouch) {
 
   root = document.createElement('div');
   root.id = 'tc';
-  root.innerHTML = '<div id="tc-zone"></div><div id="tc-hint">L3</div><div id="tc-base"></div><div id="tc-knob"></div><div id="tc-pad"></div>';
+  root.innerHTML = '<div id="tc-zone"></div><div id="tc-hint">L3</div><div id="tc-ring"></div><div id="tc-base"></div><div id="tc-knob"></div><div id="tc-pad"></div>';
   document.body.appendChild(root);
   pad = root.querySelector('#tc-pad');
   hint = root.querySelector('#tc-hint');
+  ring = root.querySelector('#tc-ring');
   base = root.querySelector('#tc-base');
   knob = root.querySelector('#tc-knob');
   // Block page scroll, pinch-zoom and double-tap zoom everywhere.
@@ -193,7 +201,7 @@ export function initTouchControls(K, onFirstTouch) {
     b.addEventListener('pointerup', release);
     b.addEventListener('pointercancel', release);
     b.addEventListener('lostpointercapture', release);
-    (def.face || def.id === 'r2' ? pad : root).appendChild(b);
+    (def.face ? pad : root).appendChild(b);
     btnEls[def.id] = { el: b, cap, def };
     if (MOVABLE.includes(def.id)) makeDraggable(b, def.id);
   }
@@ -209,6 +217,7 @@ export function initTouchControls(K, onFirstTouch) {
   if (document.fullscreenEnabled || document.webkitFullscreenEnabled) {
     const fs = document.createElement('div');
     fs.id = 'tc-full';
+    root.classList.add('has-full');
     fs.className = 'tc-btn tc-pill';
     fs.textContent = 'FULL';
     // Fullscreen needs a completed tap (click), not just a touch start.
@@ -227,20 +236,29 @@ export function initTouchControls(K, onFirstTouch) {
   const radius = () => STICK_R * (layout.stick?.s ?? 1);
 
   const move = e => {
-    const R = radius();
+    const R = radius(), far = R * REACH;
     let x = e.clientX - ox, y = e.clientY - oy;
     const d = Math.hypot(x, y);
-    if (d > R) { x *= R / d; y *= R / d; }
+    // The stick stays where it was first touched; only the knob moves, up to the sprint ring.
+    if (d > far) { x *= far / d; y *= far / d; }
     knob.style.left = ox + x + 'px';
     knob.style.top = oy + y + 'px';
-    if (Math.min(d, R) / R < DEADZONE) { stick.dx = 0; stick.dy = 0; }
-    else { stick.dx = x / R; stick.dy = y / R; }
+    const push = Math.min(d, far) / R, was = stick.sprint;
+    stick.sprint = push > (was ? SPRINT_OFF : SPRINT_ON);
+    if (stick.sprint !== was) { ring.classList.toggle('on', stick.sprint); if (stick.sprint) navigator.vibrate?.(12); }
+    if (push < DEADZONE) { stick.dx = 0; stick.dy = 0; }
+    else { const m = Math.max(1, push) * R; stick.dx = x / m; stick.dy = y / m; }
+  };
+  const place = R => {
+    for (const el of [base, ring]) { el.style.left = ox + 'px'; el.style.top = oy + 'px'; }
+    ring.style.width = ring.style.height = R * SPRINT_ON * 2 + 28 + 'px';
   };
   const end = e => {
     if (e.pointerId !== pid) return;
     pid = null;
-    stick.active = false; stick.dx = 0; stick.dy = 0;
-    base.style.display = knob.style.display = 'none';
+    stick.active = stick.sprint = false; stick.dx = 0; stick.dy = 0;
+    ring.classList.remove('on');
+    ring.style.display = base.style.display = knob.style.display = 'none';
     hint.style.display = '';
   };
   zone.addEventListener('pointerdown', e => {
@@ -255,9 +273,8 @@ export function initTouchControls(K, onFirstTouch) {
     } else { ox = e.clientX; oy = e.clientY; }
     const R = radius();
     base.style.width = base.style.height = R * 2 + 'px';
-    base.style.left = knob.style.left = ox + 'px';
-    base.style.top = knob.style.top = oy + 'px';
-    base.style.display = knob.style.display = 'block';
+    place(R);
+    ring.style.display = base.style.display = knob.style.display = 'block';
     hint.style.display = 'none';
     stick.active = true;
     move(e);
@@ -425,9 +442,10 @@ function setEditing(on) {
 // Go fullscreen on the first completed tap (browsers only allow it from a user
 // gesture). If the player leaves fullscreen we don't force it again; FULL toggles.
 // iPhone Safari has no element fullscreen, so this quietly does nothing there.
+export const canFullscreen = () => !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
 function setupAutoFullscreen() {
   const d = document;
-  if (!(d.fullscreenEnabled || d.webkitFullscreenEnabled)) return;
+  if (!canFullscreen()) return;
   const once = e => {
     if (e.target.closest?.('#tc-full,#tc-ed,#tc-layout')) return;
     d.removeEventListener('click', once, true);
@@ -438,7 +456,7 @@ function setupAutoFullscreen() {
   d.addEventListener('touchend', once, true);
 }
 
-function toggleFullscreen() {
+export function toggleFullscreen() {
   const d = document, el = d.documentElement;
   if (d.fullscreenElement || d.webkitFullscreenElement) {
     (d.exitFullscreen || d.webkitExitFullscreen)?.call(d);

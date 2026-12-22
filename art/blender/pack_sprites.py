@@ -1,0 +1,62 @@
+"""Raw Blender passes -> indexed sprite atlases in public/sprites/retro/.
+Atlas pixels hold data, not colour: R = part index * 12, G = shade band * 80 (0 dark, 1 mid, 2 light).
+Each animation is one strip trimmed to the space it uses; the JSON lists [x, y, frames, w, h, feet x, feet y].
+Sheets are numbered build * 8 + hair. Every sheet of a set shares one layout.
+  python art/blender/pack_sprites.py [small hero card coach]"""
+import sys, os, json, glob
+import numpy as np
+from PIL import Image
+HERE = os.path.dirname(os.path.abspath(__file__)); OUT = os.environ.get('SPRITE_OUT') or os.path.join(HERE, '..', '..', 'public', 'sprites', 'retro')
+os.makedirs(OUT, exist_ok=True)
+OUTLINE = 17
+WIDE, NARROW = ('dive', 'divelow', 'getup', 'slide', 'flip', 'knees'), .6
+CELL = {'small': (104, 88, 66), 'hero': (200, 176, 142), 'card': (88, 88, 120), 'coach': (88, 88, 120)}    # w, h, feet; keep in step with footballer.py
+L = (40, 145, 250)
+LUT = np.digitize(np.arange(256), [92, 197]).astype(np.uint8)          # channel value -> nearest of the three levels
+WEIGHT = np.ones(17); WEIGHT[9] = 2.4; WEIGHT[4] = 1.5; WEIGHT[10] = 1.3     # keep eyes, trim, number readable
+def frames(job):
+    path, w, h, SS, LO, HI = job                                       # one strip of n cells
+    a = np.array(Image.open(path).convert('RGBA')); s = np.array(Image.open(path.replace('_id.', '_sh.')).convert('L')).astype(np.float32)
+    n = a.shape[1] // (w * SS); w *= n
+    q = LUT[a[..., :3]]; part = q[..., 0] + 3 * q[..., 1] + 9 * q[..., 2]; part[part > 16] = 0
+    part[a[..., 3] < 128] = 0
+    b = part.reshape(h, SS, w, SS).swapaxes(1, 2).reshape(h, w, -1); sb = s.reshape(h, SS, w, SS).swapaxes(1, 2).reshape(h, w, -1)
+    cnt = np.stack([(b == i).sum(-1) for i in range(17)], -1)
+    solid = cnt[..., 1:].sum(-1) >= SS * SS * .44
+    score = cnt * WEIGHT; score[..., 0] = 0
+    win = np.where(solid, score.argmax(-1), 0)
+    m = b == win[..., None]; lum = (sb * m).sum(-1) / np.maximum(1, m.sum(-1))
+    band = np.where(lum < LO, 0, np.where(lum < HI, 1, 2))
+    cut = win.reshape(h, n, w // n); edge = cut[:, :, [0, -1]].any() or cut[0].any()
+    if edge and '/card/' not in path and '/coach/' not in path: print('touches its cell edge:', path)
+    p = np.pad(win, 1); near = (p[:-2, 1:-1] > 0) | (p[2:, 1:-1] > 0) | (p[1:-1, :-2] > 0) | (p[1:-1, 2:] > 0)
+    win = np.where((win == 0) & near, OUTLINE, win)
+    out = np.zeros((h, w, 4), np.uint8); out[..., 0] = win * 12; out[..., 1] = band * 80; out[..., 3] = (win > 0) * 255
+    return out
+def pack(name):
+    w, h, foot = CELL[name]; root = f'{HERE}/raw/{name}'; sheets = sorted(map(int, os.listdir(root)))
+    smp = np.concatenate([(lambda s: s[..., 0][s[..., 1] > 128])(np.array(Image.open(f).convert('LA'))) for f in glob.glob(f'{root}/{sheets[0]}/idle_*_sh.png')])
+    lo, hi = np.percentile(smp, [30, 80]); anims = sorted(os.path.basename(f)[:-7] for f in glob.glob(f'{root}/{sheets[0]}/*_id.png'))
+    ss = 4 if name == 'small' else 3; width = lambda a: w if a.split('_')[0] in WIDE or foot > h else int(w * NARROW / 2) * 2
+    done = iter(pool.map(frames, [(f'{root}/{s}/{a}_id.png', width(a), h, ss, lo, hi) for a in anims for s in sheets], 8)); meta, strips = {}, {}
+    for a in anims:
+        cw = width(a); cells = [(lambda f: f.reshape(h, -1, cw, 4).swapaxes(0, 1))(next(done)) for _ in sheets]
+        used = np.any([c[..., 3].any(0) for c in cells], 0); ys, xs = np.where(used.any(1))[0], np.where(used.any(0))[0]
+        x0, x1, y0, y1 = xs[0], xs[-1] + 1, ys[0], ys[-1] + 1
+        strips[a] = [np.concatenate(list(c[:, y0:y1, x0:x1]), 1) for c in cells]
+        meta[a] = [0, 0, len(cells[0]), int(x1 - x0), int(y1 - y0), int(cw // 2 - x0), int(foot - y0)]
+    W = max(max(m[2] * m[3] for m in meta.values()), 1024 if len(anims) > 1 else 0); x = y = row = 0
+    for a in sorted(anims, key=lambda a: -meta[a][4]):             # shelves, tallest first
+        m = meta[a]; sw = m[2] * m[3]
+        if x + sw > W: x, y, row = 0, y + row, 0
+        m[0], m[1] = x, y; x += sw; row = max(row, m[4])
+    for i, s in enumerate(sheets):
+        sheet = np.zeros((y + row, W, 4), np.uint8)
+        for a, (sx, sy, n, fw, fh, *_) in meta.items(): sheet[sy:sy + fh, sx:sx + n * fw] = strips[a][i]
+        Image.fromarray(sheet).save(f'{OUT}/{name}-{s}.png', optimize=True)
+    json.dump(dict(anims=meta), open(f'{OUT}/{name}.json', 'w'), separators=(',', ':')); print(name, len(sheets), 'sheets', W, 'x', y + row, sum(m[2] for m in meta.values()), 'frames')
+
+if __name__ == '__main__':
+    from multiprocessing import Pool
+    with Pool(6) as pool:
+        for name in sys.argv[1:] or ['small', 'hero', 'card', 'coach']: pack(name)

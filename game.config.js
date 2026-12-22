@@ -9,28 +9,34 @@
 export const CANVAS = {
   logicalWidth:  800,
   logicalHeight: 480,
-  spritePixelSize: 1.5,  // SP — each sprite "dot" occupies this many real pixels²
+  // Close camera zoom. Rounded so one art pixel is always a whole number of screen pixels.
+  retroZoom:     1.5,
+  sceneHeight:   200,     // cutscene height in art pixels (smaller = chunkier)
 
-  // Touch devices: zoom so one logical px is at least this many CSS px on screen
-  // (players ~30% bigger on a phone), capped at mobileZoomMax. The camera then
-  // follows the ball. Desktop is unaffected.
-  mobileMinScale: 1.3,
-  mobileZoomMax:  1.6,
-  cameraFollow:   0.08,   // fraction of the gap to the target closed per frame
-  cameraLead:     10,     // frames of ball velocity to look ahead
+  // The camera leads the play, catches up faster the further behind it is, and moves in and out.
+  camera: {
+    follow: 0.055, catchUp: 0.11,   // share of the gap closed per frame: when close, extra when far behind
+    lead: 34,                       // frames of the ball carrier's running to look ahead
+    side: 26,                       // px shown extra in the attacking direction
+    ease: 0.035,                    // how quickly it zooms
+    zoom: { flight: 0.84, keeper: 0.90, sprint: 0.92, box: 1.10, shot: 1.18, goal: 1.32, kickoff: 1.06 },   // × normal size
+  },
+  bounds: { x0: -72, y0: -100, x1: 1168, y1: 666 },   // the camera stays inside this on desktop (pitch + 100 px)
+  // Phones: play is kept in the part of the screen between the thumbs (fractions of the screen).
+  touchView: { left: 0.29, right: 0.78, bottom: 0.80, focusX: 0.53, focusY: 0.45 },
 };
 
 // ── PITCH GEOMETRY ────────────────────────────────────────────────────────────
 export const PITCH = {
   x: 28, y: 44,        // leave a full arcade stand around the grass
-  w: 744, h: 386,      // clear touchlines, corner stands and coach area
+  w: 1040, h: 520,     // clear touchlines, corner stands and coach area
 
-  goalHeight:   92,    // mouth height (each goal)
+  goalHeight:  100,    // mouth height (each goal)
   goalDepth:    18,    // how deep the net extends behind the line
 
-  penaltyBoxW: 108,
-  penaltyBoxH: 150,
-  centreCircleR: 46,
+  penaltyBoxW: 140,
+  penaltyBoxH: 216,
+  centreCircleR: 60,
 
   // Derived — computed once at startup in game.js
   get midX() { return this.x + this.w / 2; },
@@ -138,6 +144,22 @@ export const MOVEMENT = {
   // ── AI movement ───────────────────────────────────────────────────────────
   aiWalk:   1.55,
 
+  // ── Momentum (every outfield player) ──────────────────────────────────────
+  feel: {
+    accel:   0.085,  // speed gained per frame from standing; fades towards top speed
+    fade:    0.70,   // how much of that is gone at full sprint
+    slow:    0.13,   // speed lost per frame when easing off
+    turn:    0.50,   // radians per frame when nearly still
+    grip:    0.85,   // how much speed widens a turn
+    scrub:   0.12,   // speed lost through a turn
+    plantSpeed: 1.25,// above this, reversing means digging a heel in first
+    plantAngle: 1.9, // radians
+    brake:   0.17,   // speed lost per frame while the heel is dug in
+    perCm:   0.012,  // shorter players turn and start quicker
+    perPace: 0.030,  // so do players with more SPEED
+  },
+  aiPace:   1.07,   // × walk speed for AI players of average pace
+
   // Speed multiplier when the AI target is far away (chasing ball across pitch).
   aiFarMult: 1.10,
 
@@ -228,10 +250,10 @@ export const POWER = {
     tackleCooldown:  28,
 
     // Distance from goal to consider shooting (outer limit).
-    shootRange:     130,
+    shootRange:     165,
 
     // Probability per frame of shooting when in range (no skill).
-    normalShootChance: 0.025,
+    normalShootChance: 0.055,
 
     // Probability per frame of passing when pressured.
     passChance: 0.035,
@@ -314,7 +336,7 @@ export const SKILLS = {
     velocity:  9.2,
 
     // Only activates when the AI is within this many px of the goal.
-    goalRange: 110,
+    goalRange: 140,
 
     // Probability per frame of activating when in range.
     activateChance: 0.045,
@@ -331,8 +353,8 @@ export const SKILLS = {
     velocity:  8.2,
 
     // Activates only in this distance band from goal (avoids short-range spam).
-    minRange: 130,
-    maxRange: 220,
+    minRange: 165,
+    maxRange: 280,
 
     activateChance: 0.014,
 
@@ -349,8 +371,7 @@ export const ALL_TEAMS = [
     formation:[
       {role:'gk', rx:-0.92,ry: 0.00,skills:[],                             gkRating:2,name:'Amara'  },
       {role:'lb', rx:-0.70,ry:-0.42,skills:[['speedBoost',1],['steal',1]],            name:'Emeka'  },
-      {role:'cb', rx:-0.65,ry:-0.15,skills:[['steal',3],['speedBoost',1]],             name:'Chukwu' },
-      {role:'cb', rx:-0.65,ry: 0.15,skills:[['steal',1]],                             name:'Nnamdi' },
+      {role:'cb', rx:-0.65,ry: 0.00,skills:[['steal',3],['speedBoost',1]],             name:'Chukwu' },
       {role:'rb', rx:-0.70,ry: 0.42,skills:[['steal',1]],                             name:'Uche'   },
       {role:'lcm',rx:-0.24,ry:-0.26,skills:[['longShot',1]],                          name:'Iffy'   },
       {role:'cm', rx:-0.16,ry: 0.00,skills:[['steal',1]],                             name:'Willy'  },
@@ -359,14 +380,13 @@ export const ALL_TEAMS = [
       {role:'st', rx: 0.42,ry: 0.00,skills:[['powerShot',3],['speedBoost',3]],        name:'Victor' },
       {role:'rw', rx: 0.32,ry: 0.44,skills:[['longShot',1]],                          name:'Sammy'  },
     ]},
-  // 1 — WARRI FC ─── 4-2-3-1 Counter-attack ────────────────────────────────────
+  // 1 — WARRI FC ─── Counter-attack ────────────────────────────────────
   { id:1, name:'WARRI FC',
     colors:{ shirt:'#dc2626',shorts:'#111111',skin:'#c8956c',hair:'#2a1408',gkShirt:'#7c3aed',gloves:'#fbbf24'},
     formation:[
       {role:'gk', rx:-0.92,ry: 0.00,skills:[],                             gkRating:3,name:'Chisom' },
       {role:'lb', rx:-0.66,ry:-0.44,skills:[['speedBoost',1],['steal',1]],            name:'Oghe'   },
-      {role:'cb', rx:-0.60,ry:-0.17,skills:[['steal',1]],                             name:'Ike'    },
-      {role:'cb', rx:-0.60,ry: 0.17,skills:[['steal',3],['speedBoost',1]],            name:'Obi'    },
+      {role:'cb', rx:-0.60,ry: 0.00,skills:[['steal',3],['speedBoost',1]],            name:'Obi'    },
       {role:'rb', rx:-0.66,ry: 0.44,skills:[['steal',1]],                             name:'Chidi'  },
       {role:'lcm',rx:-0.42,ry:-0.22,skills:[['longShot',1]],                          name:'Augie'  },
       {role:'rcm',rx:-0.42,ry: 0.22,skills:[['longShot',1]],                          name:'Odion'  },
@@ -375,14 +395,13 @@ export const ALL_TEAMS = [
       {role:'rw', rx: 0.08,ry: 0.40,skills:[['longShot',3]],                          name:'Juju'   },
       {role:'st', rx: 0.50,ry: 0.00,skills:[['powerShot',3],['speedBoost',3]],        name:'Taiwo'  },
     ]},
-  // 2 — LAGOS KINGS ─── 3-4-3 Wing-backs ────────────────────────────────────
+  // 2 — LAGOS KINGS ─── Wing-backs ────────────────────────────────────
   { id:2, name:'LAGOS KINGS',
     colors:{ shirt:'#1d4ed8',shorts:'#854d0e',skin:'#a06b3f',hair:'#1a0e08',gkShirt:'#f59e0b',gloves:'#ffffff'},
     formation:[
       {role:'gk', rx:-0.92,ry: 0.00,skills:[],                             gkRating:3,name:'Emmanuel'},
       {role:'lb', rx:-0.44,ry:-0.46,skills:[['steal',1],['speedBoost',1]],            name:'Badmus'  },
-      {role:'cb', rx:-0.66,ry:-0.20,skills:[['steal',3],['speedBoost',1]],            name:'Razak'   },
-      {role:'cb', rx:-0.66,ry: 0.20,skills:[['steal',1]],                             name:'Babatunde'},
+      {role:'cb', rx:-0.66,ry: 0.00,skills:[['steal',3],['speedBoost',1]],            name:'Razak'   },
       {role:'rb', rx:-0.44,ry: 0.46,skills:[['steal',1],['speedBoost',1]],            name:'Dauda'   },
       {role:'lcm',rx:-0.22,ry:-0.38,skills:[['longShot',1]],                          name:'Kareem'  },
       {role:'cm', rx:-0.18,ry: 0.00,skills:[['steal',1]],                             name:'Azeez'   },
@@ -391,14 +410,13 @@ export const ALL_TEAMS = [
       {role:'st', rx: 0.46,ry: 0.00,skills:[['powerShot',3],['speedBoost',3]],        name:'Kayode'  },
       {role:'rw', rx: 0.34,ry: 0.44,skills:[['longShot',1]],                          name:'Adeyemi' },
     ]},
-  // 3 — ABUJA EAGLES ─── 5-4-1 Ultra-defensive ──────────────────────────────
+  // 3 — ABUJA EAGLES ─── Ultra-defensive ──────────────────────────────
   { id:3, name:'ABUJA EAGLES',
     colors:{ shirt:'#1e3a5f',shorts:'#ffffff',skin:'#b5703a',hair:'#1a0e08',gkShirt:'#dc2626',gloves:'#ffffff'},
     formation:[
       {role:'gk', rx:-0.92,ry: 0.00,skills:[],                             gkRating:1,name:'Tanko'  },
       {role:'lb', rx:-0.74,ry:-0.46,skills:[['steal',1]],                             name:'Yakubu' },
-      {role:'cb', rx:-0.70,ry:-0.26,skills:[['steal',3],['speedBoost',1]],            name:'Hassan' },
-      {role:'cb', rx:-0.70,ry: 0.26,skills:[['steal',1]],                             name:'Mohammed'},
+      {role:'cb', rx:-0.70,ry: 0.00,skills:[['steal',3],['speedBoost',1]],            name:'Hassan' },
       {role:'rb', rx:-0.74,ry: 0.46,skills:[['steal',1]],                             name:'Salihu' },
       {role:'lcm',rx:-0.36,ry:-0.38,skills:[['steal',1]],                             name:'Garba'  },
       {role:'cm', rx:-0.32,ry: 0.00,skills:[['longShot',3]],                          name:'Ibrahim'},
@@ -407,14 +425,13 @@ export const ALL_TEAMS = [
       {role:'st', rx: 0.50,ry: 0.00,skills:[['powerShot',3],['speedBoost',3]],        name:'Musa'   },
       {role:'rw', rx: 0.14,ry: 0.42,skills:[['longShot',1]],                          name:'Adamu'  },
     ]},
-  // 4 — KANO STARS ─── 4-1-4-1 Pivot ─────────────────────────────────────────
+  // 4 — KANO STARS ─── Pivot ─────────────────────────────────────────
   { id:4, name:'KANO STARS',
     colors:{ shirt:'#ca8a04',shorts:'#1c1917',skin:'#c8956c',hair:'#1a0e08',gkShirt:'#7c3aed',gloves:'#ffffff'},
     formation:[
       {role:'gk', rx:-0.92,ry: 0.00,skills:[],                             gkRating:3,name:'Aliyu'  },
       {role:'lb', rx:-0.68,ry:-0.44,skills:[['steal',1]],                             name:'Haruna' },
-      {role:'cb', rx:-0.62,ry:-0.16,skills:[['steal',3],['speedBoost',1]],            name:'Lawal'  },
-      {role:'cb', rx:-0.62,ry: 0.16,skills:[['steal',1]],                             name:'Surajo' },
+      {role:'cb', rx:-0.62,ry: 0.00,skills:[['steal',3],['speedBoost',1]],            name:'Lawal'  },
       {role:'rb', rx:-0.68,ry: 0.44,skills:[['steal',1]],                             name:'Kabiru' },
       {role:'cm', rx:-0.42,ry: 0.00,skills:[['steal',1]],                             name:'Danjuma'},
       {role:'lcm',rx:-0.18,ry:-0.36,skills:[['steal',1]],                             name:'Maikano'},
@@ -423,14 +440,13 @@ export const ALL_TEAMS = [
       {role:'rw', rx: 0.06,ry: 0.44,skills:[['longShot',3],['speedBoost',1]],         name:'Bello'  },
       {role:'st', rx: 0.50,ry: 0.00,skills:[['powerShot',3],['speedBoost',3]],        name:'Yusuf'  },
     ]},
-  // 5 — RIVERS ROVERS ─── 4-3-3 High Press ──────────────────────────────────
+  // 5 — RIVERS ROVERS ─── High Press ──────────────────────────────────
   { id:5, name:'RIVERS ROVERS',
     colors:{ shirt:'#c2410c',shorts:'#1c1917',skin:'#a06b3f',hair:'#1a0e08',gkShirt:'#16a34a',gloves:'#ffffff'},
     formation:[
       {role:'gk', rx:-0.92,ry: 0.00,skills:[],                             gkRating:1,name:'Ngozi'    },
       {role:'lb', rx:-0.52,ry:-0.44,skills:[['steal',1],['speedBoost',1]],            name:'Tamuno'   },
-      {role:'cb', rx:-0.48,ry:-0.16,skills:[['steal',3],['speedBoost',1]],            name:'Chukwuka' },
-      {role:'cb', rx:-0.48,ry: 0.16,skills:[['steal',1]],                             name:'Soberekon'},
+      {role:'cb', rx:-0.48,ry: 0.00,skills:[['steal',3],['speedBoost',1]],            name:'Chukwuka' },
       {role:'rb', rx:-0.52,ry: 0.44,skills:[['steal',1],['speedBoost',1]],            name:'Opuene'   },
       {role:'lcm',rx:-0.22,ry:-0.30,skills:[['longShot',1]],                          name:'Briggs'   },
       {role:'cm', rx:-0.10,ry: 0.00,skills:[['steal',1]],                             name:'Pepple'   },
@@ -439,14 +455,13 @@ export const ALL_TEAMS = [
       {role:'st', rx: 0.44,ry: 0.00,skills:[['powerShot',3],['speedBoost',3]],        name:'Fubara'   },
       {role:'rw', rx: 0.36,ry: 0.44,skills:[['longShot',1]],                          name:'Peterside'},
     ]},
-  // 6 — ENUGU FC ─── 4-4-2 Diamond ────────────────────────────────────────────
+  // 6 — ENUGU FC ─── Diamond ────────────────────────────────────────────
   { id:6, name:'ENUGU FC',
     colors:{ shirt:'#7c3aed',shorts:'#ffffff',skin:'#a06b3f',hair:'#1a0e08',gkShirt:'#f59e0b',gloves:'#ffffff'},
     formation:[
       {role:'gk', rx:-0.92,ry: 0.00,skills:[],                             gkRating:1,name:'Eze'      },
       {role:'lb', rx:-0.68,ry:-0.44,skills:[['steal',1]],                             name:'Ugwu'     },
-      {role:'cb', rx:-0.62,ry:-0.16,skills:[['steal',3],['speedBoost',1]],            name:'Okafor'   },
-      {role:'cb', rx:-0.62,ry: 0.16,skills:[['steal',1]],                             name:'Onuoha'   },
+      {role:'cb', rx:-0.62,ry: 0.00,skills:[['steal',3],['speedBoost',1]],            name:'Okafor'   },
       {role:'rb', rx:-0.68,ry: 0.44,skills:[['steal',1]],                             name:'Nwachukwu'},
       {role:'cm', rx:-0.40,ry: 0.00,skills:[['steal',3],['powerShot',1]],             name:'Tunde'    },
       {role:'lcm',rx:-0.22,ry:-0.32,skills:[['longShot',1]],                          name:'Ugochukwu'},
@@ -480,7 +495,68 @@ export const UI = {
 // ── GAME BALANCE ──────────────────────────────────────────────────────────────
 //  High-level dials. Raise cpuAggression to make the AI harder;
 //  raise skillCooldownScale to make skill usage rarer.
+// ── MOVES ON THE BALL ────────────────────────────────────────────────────────
+// Read off the left stick: how fast you go, how sharply it turns and who is near.
+//   path: [time 0-1, px in front of the player, px towards the kicking foot] — the
+//   ball follows it, in step with the feet drawn in art/blender/footballer.py.
+// ── KICKS, THROWS AND CATCHES ────────────────────────────────────────────────
+// frames: length of the movement. hit: the frame the ball leaves (in step with art/blender/footballer.py).
+// slow: running speed while winding up. path: where a keeper's hands carry the ball [time 0-1, px in front, height].
+export const ACTS = {
+  pass:       { frames: 20, hit: 10, slow: 0.75 },
+  longpass:   { frames: 28, hit: 14, slow: 0.50 },
+  bouncepass: { frames: 20, hit: 10, slow: 0.65 },
+  gkcatch:    { frames: 22, path: [[0, 13, 20], [0.4, 12, 22], [0.7, 7, 19], [1, 10, 22]] },
+  gkscoop:    { frames: 30, path: [[0, 11, 2], [0.32, 10, 2], [0.62, 8, 10], [1, 10, 22]] },
+  gkroll:     { frames: 34, hit: 19, path: [[0, 10, 22], [0.3, -10, 11], [0.56, 9, 1]] },
+  gkthrow:    { frames: 36, hit: 20, path: [[0, 10, 22], [0.28, -10, 21], [0.46, -3, 38], [0.56, 11, 31]] },
+  gkpunt:     { frames: 40, hit: 23, path: [[0, 10, 22], [0.2, 12, 21], [0.42, 13, 15], [0.58, 13, 4]] },
+  getup:      { frames: 26 },
+};
+// Your PASS button: tap = along the ground, tap twice = long ball, hold = bounce pass.
+export const PASS_INPUT = {
+  hold: 14,          // frames held before a pass becomes a bounce pass
+  late: 20,          // a second tap still counts this many frames after the first
+};
+
+export const MOVES = {
+  stepover: { frames: 22, path: [[0, 8, 0], [0.62, 8, 0], [0.82, 9, -2], [1, 13, -3]] },        // jog at a defender, then ease off the stick
+  feint:    { frames: 15, path: [[0, 7, 0], [0.4, 7, -1], [0.7, 8, -4], [1, 12, -3]] },         // turn sharply with a defender close
+  roll:     { frames: 16, path: [[0, 7, 6], [0.5, 8, 1], [0.8, 7, -5], [1, 7, -5]] },           // turn sharply when nearly still
+  dragback: { frames: 20, path: [[0, 11, 1], [0.26, 7, 1], [0.46, 1, 3], [0.68, -4, 3], [1, -11, 0]] },   // pull the stick right back
+  knock:    { frames: 20, path: [[0, 7, 0], [0.35, 17, 0], [0.65, 19, 0], [1, 8, 0]] },         // start a sprint into open grass
+  cooldown: 38, stamina: 4,
+  foeRange: 56,        // px: how close a defender must be to be worth beating
+  beatBase: 0.45,      // chance a move leaves that defender wrong-footed when ratings are level
+  beatPerPoint: 0.04,  // per point of SPEED over their TACKLING
+  beatFrames: 28,
+  surge: 20,           // frames of extra push-off after a move
+  aiChance: 0.02,      // per frame, for computer players with a defender in front
+};
+
 export const BALANCE = {
+  // ── What a player's 1-10 ratings do ───────────────────────────────────────
+  // effect: [rating, value at 1, value at 10]. Straight line in between.
+  ratings: {
+    pace:       ['spd', 0.88, 1.14],  // × running speed, human and AI
+    shotPower:  ['sho', 0.90, 1.14],  // × ball speed on a shot
+    spread:     ['sho', 1.90, 0.45],  // × how far a shot can stray
+    barSpeed:   ['sho', 1.25, 0.75],  // × power bar speed (slower = easier to time)
+    aiShot:     ['sho', 0.60, 1.06],  // × AI finishing power
+    passError:  ['pas', 0.17, 0.015], // radians a pass can stray
+    passPace:   ['pas', 0.92, 1.08],  // × ball speed on a pass
+    passLead:   ['pas', 0, 1],        // how well a pass is played into a runner's path
+    reach:      ['tac', 0.84, 1.20],  // × tackle range
+    recovery:   ['tac', 1.25, 0.70],  // × time lost after a missed tackle
+    stamina:    ['sta', -0.15, 0.30], // slower drain, faster recovery
+    react:      ['gk', 22, 10],        // frames before a keeper moves for a shot (about 0.35 s to 0.15 s)
+    diveSpeed:  ['gk', 2.3, 3.3],     // px per frame through the air
+    diveReach:  ['gk', 35, 53],       // px from where he stands to his fingertips
+    readError:  ['gk', 26, 7],        // px a keeper can misjudge a shot by
+    hands:      ['gk', -0.18, 0.22],  // added to the chance of holding on to a shot
+  },
+  fireballRating: 8,                  // SHOOTING needed for the fireball
+
   // ── CPU difficulty multipliers ────────────────────────────────────────────
   // Multiply all AI shoot/pass/activate probabilities by this.
   // 1.0 = default. 1.5 = noticeably harder. 0.6 = easier.
@@ -541,11 +617,24 @@ export const BALANCE = {
 
   // ── GK behaviour ─────────────────────────────────────────────────────────
   gk: {
-    relaxedBallDist: 80,
-    goalMouthInset:  12,
-    // GK dives toward ball projection when shot is this fast and heading in
-    diveSpeedThresh: 1.8,
-    diveReachMult:   2.8,   // how aggressively GK closes toward predicted Y
+    holdFrames:      42,    // a keeper looks up this long before giving the ball
+    holdMax:        110,
+    fireballBeats:  0.75,   // chance a fireball beats an equally rated keeper
+    curveBeats:     0.42,   // same for a curve shot
+    duelPerPoint:   0.05,   // per point of shooting above the keeper's reflexes
+    shotSpeed:      2.2,    // a ball coming at goal faster than this is a shot
+    shuffle:        1.25,   // side-step speed along the line, px per frame
+    rush:           2.0,    // coming off the line for a loose ball
+    arm:              22,   // px from the body to the fingertips at full stretch
+    standReach:       12,   // px either side he covers without diving
+    lateOnBeaten:      8,   // extra frames of delay on a shot that beats him
+    down: [30, 14],         // frames on the ground after a dive (weakest, best)
+    holdStand:      1.20,   // chance of a clean catch standing up, before the shot's pace is taken off
+    holdDive:       0.82,   // same when diving
+    perPace:       0.072,   // taken off per px/frame of pace
+    stretch:        0.45,   // taken off at full stretch
+    out: [8, 26, 48],       // px off his line: ball close, ball far away, one against one
+    smother:          22,   // px: how close an attacker must be for a dive at his feet
   },
 
   // ── Feint / opponent reaction ─────────────────────────────────────────────
@@ -580,11 +669,14 @@ export const BALANCE = {
   },
 
   // ── Fair duels (same rules for human and CPU) ─────────────────────────────
-  // Tackles are a roll, not a guarantee. Chance = base + star difference
-  // (tackler steal stars vs carrier overall stars) ± stamina modifiers.
+  // Tackles are a roll, not a guarantee. Chance = base + rating difference
+  // (tackler TACKLING vs carrier STAMINA) ± tiredness.
   duel: {
     baseChance:          0.45,
-    starBonus:           0.08,  // per star the tackler is above the carrier
+    inMove:              0.15,  // harder to rob a player who is mid-move
+    perCm:               0.004, // per cm of height over the other player
+    airPerCm:            0.3,   // px of extra reach on a high ball per cm above 180
+    perPoint:            0.05,  // per point of TACKLING above the carrier's STAMINA
     stealSkillBonus:     0.22,  // added when the steal skill is used
     tiredCarrierBonus:   0.20,  // carrier below stamina.fatigueBelow is easier to rob
     tiredTacklerPenalty: 0.20,  // exhausted tacklers miss more
@@ -599,7 +691,7 @@ export const BALANCE = {
   pass: {
     arrivalSpeed:      3.0,   // ball speed (px/frame) when it reaches the receiver
     minSpeed:          4.5,
-    maxSpeed:          8.0,
+    maxSpeed:          9.5,
     interceptSpeed:   1.1,   // px/frame an opponent is assumed to close in while the ball travels
     receiveBonus:        5,   // extra pickup radius for the intended receiver
     maxReceiveFrames:  110,   // receiver stops chasing after this long
@@ -608,10 +700,19 @@ export const BALANCE = {
 
   // ── CPU behaviour (applies to every AI player, both teams) ───────────────
   cpu: {
-    reactionDelay:     18,    // frames before AI presses a player who just got the ball
+    // How far up the pitch each line may go, from halfway (minus = own half; 372 = the goal line).
+    // Defenders leave midfield to the midfielders; forwards stay up the pitch.
+    zones: { cb: [-372, -70], lb: [-372, -5], rb: [-372, -5], cm: [-225, 150], lcm: [-215, 210], rcm: [-215, 210], lw: [-95, 372], rw: [-95, 372], st: [-25, 372] },
+    settle: [52, 64],         // frames a player keeps the ball before looking for a pass (midfielders, others)
+    contain:           27,    // px a defender stands off the ball carrier before going in
+    biteEvery: [38, 85],      // frames of standing off between challenges
+    biteFrames:        26,
+    dangerRange:      300,    // px from their own goal: defenders go in sooner
+    markRange:        145,    // px: only pick up runners this close
+    reactionDelay:     26,    // frames before AI presses a player who just got the ball
     teamChallengeGap:  50,    // frames between tackle attempts by the same AI team
-    teamShotGap:      150,    // frames between shots by the same AI team (~2.5s)
-    boxShootChance:  0.07,    // per-frame chance to shoot once in shooting position
+    teamShotGap:      120,    // frames between shots by the same AI team (~2s)
+    boxShootChance:  0.09,    // per-frame chance to shoot once in shooting position
     laneCheckDist:     70,    // px — defender in front within this distance = blocked lane
     blockedLaneMult: 0.25,    // shot chance multiplier when the lane is blocked
     maxChaseSpeed:   1.95,    // AI never outruns a sprinting human (MOVEMENT.sprint)
@@ -625,8 +726,9 @@ export const BALANCE = {
   stamina: {
     max:                100,
     regenPerFrame:      0.10,   // per dt=1 frame while not sprinting (~6/s)
-    sprintDrain:        0.30,   // per frame while sprinting (~18/s → ~5s of full sprint)
+    sprintDrain:        0.25,   // per frame while sprinting (~18/s → ~5s of full sprint)
     chaseDrain:         0.18,   // per frame while an AI player runs above walking pace
+    goalRest:            25,    // stamina everyone gets back after a goal
     tackleCost:          10,    // each tackle attempt
     minToActivate:       20,    // skill blocked below this threshold
     costs: {
@@ -644,7 +746,6 @@ export const BALANCE = {
   fx: {
     goalHitStop:      6,     // frames the action freezes when a goal goes in
     goalShake:        4.5,   // px camera shake on a goal
-    goalPunch:        0.22,  // extra camera zoom on a goal (fraction)
     fireballHitStop:  4,     // freeze frames when a fireball is struck
     fireballShake:    2.5,
     tackleShake:      1.2,
