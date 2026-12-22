@@ -363,7 +363,7 @@ function applyMode() {
 // ── Layout ────────────────────────────────────────────────────────────────────
 function centerOf(el) {
   const r = el.getBoundingClientRect();
-  return { x: (r.left + r.width / 2) / innerWidth, y: (r.top + r.height / 2) / innerHeight };
+  return { x: (r.left + r.width / 2) / root.clientWidth, y: (r.top + r.height / 2) / root.clientHeight };
 }
 
 // Freeze the current on-screen positions into the layout so they can be dragged.
@@ -384,8 +384,8 @@ function applyLayout() {
     const el = btnEls[id].el, c = layout.controls?.[id === 'circle' ? 'square' : id];
     if (c) {
       if (el.parentNode !== root) root.appendChild(el);
-      el.style.left = c.x * innerWidth + 'px';
-      el.style.top = c.y * innerHeight + 'px';
+      el.style.left = c.x * 100 + '%';
+      el.style.top = c.y * 100 + '%';
       el.style.setProperty('--s', c.s);
     } else {
       if (el.parentNode !== pad) pad.appendChild(el);
@@ -398,8 +398,8 @@ function applyLayout() {
   hint.style.width = hint.style.height = size;
   if (st?.x != null) {
     hint.classList.add('custom');
-    hint.style.left = st.x * innerWidth + 'px';
-    hint.style.top = st.y * innerHeight + 'px';
+    hint.style.left = st.x * 100 + '%';
+    hint.style.top = st.y * 100 + '%';
   } else {
     hint.classList.remove('custom');
     hint.style.left = hint.style.top = '';
@@ -424,15 +424,15 @@ function makeDraggable(el, id) {
     select(id);
     el.setPointerCapture?.(e.pointerId);
     const c = entry(id);
-    drag = { pid: e.pointerId, sx: e.clientX, sy: e.clientY, x: c.x * innerWidth, y: c.y * innerHeight };
+    drag = { pid: e.pointerId, sx: e.clientX, sy: e.clientY, x: c.x * root.clientWidth, y: c.y * root.clientHeight };
   });
   el.addEventListener('pointermove', e => {
     if (!drag || e.pointerId !== drag.pid) return;
     const m = 24;
-    const x = Math.min(innerWidth - m, Math.max(m, drag.x + e.clientX - drag.sx));
-    const y = Math.min(innerHeight - m, Math.max(m, drag.y + e.clientY - drag.sy));
+    const x = Math.min(root.clientWidth - m, Math.max(m, drag.x + e.clientX - drag.sx));
+    const y = Math.min(root.clientHeight - m, Math.max(m, drag.y + e.clientY - drag.sy));
     const c = entry(id);
-    c.x = x / innerWidth; c.y = y / innerHeight;
+    c.x = x / root.clientWidth; c.y = y / root.clientHeight;
     applyLayout();
   });
   const stop = e => { if (drag && e.pointerId === drag.pid) { drag = null; saveLayout(); } };

@@ -22,7 +22,7 @@ export const CANVAS = {
     lead: 34,                       // frames of the ball carrier's running to look ahead
     side: 26,                       // px shown extra in the attacking direction
     ease: 0.035,                    // how quickly it zooms
-    zoom: { flight: 0.84, keeper: 0.90, sprint: 0.92, box: 1.10, shot: 1.18, goal: 1.32, kickoff: 1.06 },   // × normal size
+    zoom: { flight: 0.84, keeper: 0.90, sprint: 0.92, box: 1.10, shot: 1.18, goal: 1.32, kickoff: 1.06, skill: 1 },   // × normal size
   },
   // The pitch leans inwards like a TV camera high in the main stand: far rows narrower, near rows wider.
   // Only the picture leans; play itself is on a flat pitch.
@@ -591,6 +591,8 @@ export const MOVES = {
   dragback: { frames: 20, path: [[0, 11, 1], [0.26, 7, 1], [0.46, 1, 3], [0.68, -4, 3], [1, -11, 0]] },   // pull the stick right back
   knock:    { frames: 20, path: [[0, 7, 0], [0.35, 17, 0], [0.65, 19, 0], [1, 8, 0]] },         // start a sprint into open grass
   chop:     { frames: 18, cut: 0.48, path: [[0, 8, 3], [0.40, 10, 3], [0.50, 10, 0], [1, 10, 0]] },      // SQUARE + X, or a cut across a defender
+  names: { stepover: 'STEP-OVER!', feint: 'BODY FEINT!', roll: 'BALL ROLL!', dragback: 'DRAG BACK!', chop: 'CHOP!', knock: '' },
+  show: { slow: 0.36, ghostEvery: 7, closeUp: 1.4 }, // SQUARE + X: the match runs this slowly while the skill plays, with ghost images this many frames apart, seen from closeUp x the normal size
   cooldown: 38, stamina: 4,
   skillBonus: 0.18, sweet: [16, 42],   // SQUARE + X with a defender this near: better odds of losing him
   spam: 0.5,                           // odds are cut by this when the last move was only just done
@@ -796,6 +798,15 @@ export const BALANCE = {
     maxChaseSpeed:   1.95,    // AI never outruns a sprinting human (MOVEMENT.sprint)
     starStrikerPowerShotChance: 0.06,  // per-frame, 3★ strikers in a hot zone
     fireballChance:   0.5,    // chance a 3★ power shot becomes a keeper-beating fireball
+    // How the computer team you play against carries itself. No extra speed or skill, only braver choices.
+    attitude: {
+      bold: 1,                          // 0 switches the pride off
+      takeOn: 1.7, moves: 1.5,          // confident players hold on to run at a lone defender, and try more skills
+      closeIn: 100, patience: 0.25,     // with a clear run they wait until this near the goal line to shoot
+      shoot: 0, range: 0, bite: 0.2,                   // more shots, from further (both tested: only wasted chances), and quicker into tackles
+      perGoal: 0.4, late: 0.5, lateLevel: 0.45, lateFrom: 0.5,   // push: per goal behind, plus the clock over the last half
+      shootPush: 0.4, rangePush: 0, bitePush: 0.45, linesUp: 120,   // at full push; linesUp = px each line steps up
+    },
     comebackBoost:  false,    // true = AI gets stronger when losing by 3+ (rubber-banding)
   },
 
