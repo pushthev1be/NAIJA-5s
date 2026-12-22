@@ -22,15 +22,15 @@ export const CANVAS = {
 
 // ── PITCH GEOMETRY ────────────────────────────────────────────────────────────
 export const PITCH = {
-  x: 18, y: 14,        // top-left corner of the grass area
-  w: 764, h: 452,      // playable area dimensions
+  x: 28, y: 44,        // leave a full arcade stand around the grass
+  w: 744, h: 386,      // clear touchlines, corner stands and coach area
 
-  goalHeight:  100,    // mouth height (each goal)
+  goalHeight:   92,    // mouth height (each goal)
   goalDepth:    18,    // how deep the net extends behind the line
 
-  penaltyBoxW: 110,
-  penaltyBoxH: 170,
-  centreCircleR: 52,
+  penaltyBoxW: 108,
+  penaltyBoxH: 150,
+  centreCircleR: 46,
 
   // Derived — computed once at startup in game.js
   get midX() { return this.x + this.w / 2; },
