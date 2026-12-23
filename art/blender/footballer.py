@@ -26,7 +26,7 @@ BUST = dict(ppu=35, cell=(88, 88), foot=120)                    # portraits: hea
 CFG = {'small': dict(ppu=12, cell=(104, 88), foot=66), 'hero': dict(ppu=28, cell=(200, 176), foot=142), 'card': BUST, 'coach': BUST}[SET]
 PPU, (CW, CH), FOOT = CFG['ppu'], CFG['cell'], CFG['foot']
 ELEV = math.radians(20)
-WIDE, NARROW = ('dive', 'divelow', 'getup', 'slide', 'flip', 'knees', 'scissors'), .6           # upright moves use a narrower cell; keep in step with pack_sprites.py
+WIDE, NARROW = ('dive', 'divelow', 'getup', 'slide', 'flip', 'knees', 'scissors', 'trip', 'rise', 'buckle', 'wrongfoot', 'palm', 'smother', 'hurdle', 'blast', 'blastL', 'curl', 'curlL', 'trivela', 'trivelaL', 'chop', 'chopL'), .6           # upright moves use a narrower cell; keep in step with pack_sprites.py
 # Builds: compact (about 1.68 m), standard (1.81 m), tall (1.95 m)
 LEG, TORSO, GIRTH = [(.88, .95, 1.07), (1, 1, 1), (1.12, 1.06, .98)][1 if CFG is BUST else BUILD]
 FINE = SET != 'small'
@@ -238,14 +238,16 @@ def strip(poses, yaw, prop, tip, step):
 # ── poses ─────────────────────────────────────────────────────────────────────
 S, C = lambda t: math.sin(t * math.tau), lambda t: math.cos(t * math.tau)
 def keys(n, ks, ease=False):
-    """ks: list of (time 0..1, pose). Linear blend, n frames including both ends."""
-    out = []
-    for i in range(n):
-        t = i / max(1, n - 1)
-        a = max((k for k in ks if k[0] <= t + 1e-6), key=lambda k: k[0]); b = min((k for k in ks if k[0] >= t - 1e-6), key=lambda k: k[0])
-        f = 0 if a[0] == b[0] else (t - a[0]) / (b[0] - a[0]); f = f * f * (3 - 2 * f) if ease else f
-        dflt = dict(spread=3, outR=8, outL=8, elbR=15, elbL=15)
-        out.append({k: a[1].get(k, dflt.get(k, 0)) * (1 - f) + b[1].get(k, dflt.get(k, 0)) * f for k in {*a[1], *b[1]}})
+    """ks: list of (time 0..1, pose). A smooth curve through the keys that never stops at them or swings past them; n frames including both ends."""
+    dflt = dict(spread=3, outR=8, outL=8, elbR=15, elbL=15); ts = [k[0] for k in ks]; out = [{} for _ in range(n)]
+    for name in {q for k in ks for q in k[1]}:
+        # one leg's own spread falls back to the shared one
+        v = [k[1].get(name, k[1].get('spread', 3) if name.startswith('spread') else dflt.get(name, 0)) for k in ks]; m = len(v)
+        d = [(v[i + 1] - v[i]) / (ts[i + 1] - ts[i]) for i in range(m - 1)]
+        s = [d[0] * .5] + [0 if d[i - 1] * d[i] <= 0 else 2 * d[i - 1] * d[i] / (d[i - 1] + d[i]) for i in range(1, m - 1)] + [d[-1] * .5]
+        for f in range(n):
+            t = f / max(1, n - 1); i = min(m - 2, max(k for k in range(m) if ts[k] <= t + 1e-6)); h = ts[i + 1] - ts[i]; u = min(1, max(0, (t - ts[i]) / h))
+            out[f][name] = (2 * u ** 3 - 3 * u * u + 1) * v[i] + (u ** 3 - 2 * u * u + u) * h * s[i] + (3 * u * u - 2 * u ** 3) * v[i + 1] + (u ** 3 - u * u) * h * s[i + 1]
     return out
 def cyc(n, ks, t0=0):
     """Smooth looping track through (time, value) keys."""
@@ -260,7 +262,7 @@ def cyc(n, ks, t0=0):
 STYLES = [(1, 0, 0, 1, 0, 1, 1, 1), (.72, 16, 5, .8, 4, .94, 1.5, .7), (1.18, -12, -4, 1.3, -3, 1.06, .8, 1.25), (.86, 8, -7, .9, 9, 1.04, 1.1, 1.3),
           (1.12, 10, 6, 1.1, 1, .97, .7, .8), (.80, -18, 2, 1.5, 12, 1, 1.4, 1), (1.05, 20, -3, .7, -4, 1.08, .9, 1.1), (.92, -6, 8, 1.2, 6, .92, 1.2, .75)]
 STY = STYLES[(HAIR * 3 + BUILD * 5) % 8] if COACH < 0 else STYLES[0]
-def gait(hip, knee, arm, elb, lean, air=0, n=12, sway=7, twist=9, roll=0, head=None, out=8, pump=16, nod=2):
+def gait(hip, knee, arm, elb, lean, air=0, n=12 if FINE else 16, sway=7, twist=9, roll=0, head=None, out=8, pump=16, nod=2):
     """Right leg follows the keys, left leg runs half a cycle later. Time 0 = right foot lands."""
     sa, se, sl, st, so, sk, ss, sb = STY; arm *= sa; elb += se; lean += sl; twist *= st; out = max(3, out + so); sway *= ss; air *= sb
     H, K = [cyc(n, [(t, v * sk if v > 30 else v) for t, v in hip], o) for o in (0, .5)], [cyc(n, knee, o) for o in (0, .5)]; f = []
@@ -299,125 +301,183 @@ A = {
  'sprint': gait(*SPRINT, 70, 92, 11, .17, sway=12, twist=15, head=-6),
  'burst': gait(*BURST, 82, 84, 41, .02, sway=15, twist=20, head=-24, out=14, pump=26, nod=4),        # first steps of a sprint
  'drive': gait([(t, v * .92) for t, v in SPRINT[0]], SPRINT[1], 50, 70, 22, .08, sway=10, twist=12, head=5, out=24),   # sprint with the ball at the feet
- 'brake': keys(6, [(0, dict(hipR=40, kneeR=30, hipL=-10, kneeL=60, lean=10, armR=-30, armL=40, outR=20, outL=20, elbR=70, elbL=70)),
+ 'brake': keys(8, [(0, dict(hipR=40, kneeR=30, hipL=-10, kneeL=60, lean=10, armR=-30, armL=40, outR=20, outL=20, elbR=70, elbL=70)),
                    (.4, dict(hipR=56, kneeR=14, hipL=20, kneeL=84, lean=-14, armR=8, armL=12, outR=52, outL=56, elbR=58, elbL=58, head=14, ankR=-16, spread=9)),
                    (1, dict(hipR=48, kneeR=46, hipL=34, kneeL=84, lean=2, armR=14, armL=16, outR=46, outL=50, elbR=62, elbL=62, head=4, spread=12))]),   # heel dug in, weight back
  'dribble': gait([(t, v * .86 + 4) for t, v in JOG[0]], JOG[1], 24, 58, 15, .04, head=6, out=26),      # head down, arms out for balance
  'walk': stroll(16 if FINE else 12),
  'jockey': [dict(hipR=34 + 10 * S(i / 6), kneeR=52 + 12 * S(i / 6), hipL=26 - 10 * S(i / 6), kneeL=54 - 12 * S(i / 6), lean=20, head=-14, armR=14, armL=14, outR=40, outL=40, elbR=48, elbL=48, spread=14) for i in range(6)],
  # Moves on the ball, read off the stick in index.html. The ball follows MOVES.path there; keep the feet in step with it.
- 'stepover': keys(10, [(0, dict(hipR=22, kneeR=46, hipL=8, kneeL=34, lean=14, head=-2, armR=-10, armL=20, outR=32, outL=36, elbR=50, elbL=50, spreadR=4, spreadL=6)),
+ 'stepover': keys(14, [(0, dict(hipR=22, kneeR=46, hipL=8, kneeL=34, lean=14, head=-2, armR=-10, armL=20, outR=32, outL=36, elbR=50, elbL=50, spreadR=4, spreadL=6)),
                        (.22, dict(hipR=64, kneeR=66, hipL=6, kneeL=36, lean=16, head=0, armR=-26, armL=30, outR=46, outL=54, elbR=44, elbL=44, spreadR=-16, spreadL=8, twist=10, roll=5)),
                        (.44, dict(hipR=70, kneeR=34, hipL=4, kneeL=38, lean=12, head=0, armR=-14, armL=16, outR=62, outL=60, elbR=36, elbL=36, spreadR=12, spreadL=10, twist=-6)),
                        (.62, dict(hipR=30, kneeR=44, hipL=-4, kneeL=26, lean=18, head=-4, armR=10, armL=-8, outR=58, outL=44, elbR=44, elbL=50, spreadR=36, spreadL=8, twist=-22, roll=-15)),
                        (.80, dict(hipR=8, kneeR=40, hipL=24, kneeL=62, lean=22, head=-6, armR=26, armL=-26, outR=40, outL=34, elbR=66, elbL=66, spreadR=26, spreadL=4, twist=-6, roll=2)),
                        (1, dict(hipR=-30, kneeR=16, hipL=62, kneeL=84, lean=32, head=-18, armR=52, armL=-54, outR=18, outL=18, elbR=80, elbL=80, spreadR=8, spreadL=3, twist=-14))], True),
- 'feint': keys(8, [(0, dict(hipR=26, kneeR=40, hipL=2, kneeL=36, lean=14, armR=-14, armL=20, outR=28, outL=30, elbR=56, elbL=56, spreadR=4, spreadL=4)),
+ 'feint': keys(13, [(0, dict(hipR=26, kneeR=40, hipL=2, kneeL=36, lean=14, armR=-14, armL=20, outR=28, outL=30, elbR=56, elbL=56, spreadR=4, spreadL=4)),
                    (.36, dict(hipR=40, kneeR=74, hipL=-6, kneeL=30, lean=24, head=-6, armR=18, armL=-10, outR=30, outL=70, elbR=60, elbL=36, spreadR=34, spreadL=4, twist=-26, roll=-19)),
                    (.64, dict(hipR=6, kneeR=34, hipL=34, kneeL=64, lean=24, head=-6, armR=-16, armL=22, outR=64, outL=32, elbR=40, elbL=60, spreadR=22, spreadL=22, twist=20, roll=13)),
                    (1, dict(hipR=-32, kneeR=14, hipL=66, kneeL=88, lean=34, head=-20, armR=56, armL=-56, outR=16, outL=16, elbR=82, elbL=82, spreadR=6, spreadL=6, twist=-14))], True),
- 'roll': keys(8, [(0, dict(hipR=46, kneeR=58, ankR=6, hipL=2, kneeL=26, lean=8, head=6, armR=-14, armL=16, outR=46, outL=50, elbR=40, elbL=40, spreadR=24, spreadL=6, roll=-4)),
+ 'roll': keys(11, [(0, dict(hipR=46, kneeR=58, ankR=6, hipL=2, kneeL=26, lean=8, head=6, armR=-14, armL=16, outR=46, outL=50, elbR=40, elbL=40, spreadR=24, spreadL=6, roll=-4)),
                   (.5, dict(hipR=54, kneeR=64, ankR=4, hipL=2, kneeL=32, lean=8, head=8, armR=-4, armL=8, outR=58, outL=60, elbR=34, elbL=34, spreadR=4, spreadL=10, twist=6)),
                   (.8, dict(hipR=46, kneeR=54, ankR=6, hipL=0, kneeL=26, lean=10, head=6, armR=6, armL=0, outR=54, outL=46, elbR=40, elbL=44, spreadR=-20, spreadL=14, twist=14, roll=6)),
                   (1, dict(hipR=22, kneeR=36, ankR=4, hipL=10, kneeL=42, lean=12, head=2, armR=10, armL=-8, outR=38, outL=34, elbR=52, elbL=52, spreadR=-14, spreadL=12, twist=8, roll=3))], True),
- 'dragback': keys(10, [(0, dict(hipR=62, kneeR=40, ankR=-6, hipL=-4, kneeL=26, lean=-4, head=12, armR=-20, armL=26, outR=40, outL=44, elbR=44, elbL=44, spreadR=3, spreadL=5)),
+ 'dragback': keys(15, [(0, dict(hipR=62, kneeR=40, ankR=-6, hipL=-4, kneeL=26, lean=-4, head=12, armR=-20, armL=26, outR=40, outL=44, elbR=44, elbL=44, spreadR=3, spreadL=5)),
                        (.26, dict(hipR=42, kneeR=66, ankR=10, hipL=0, kneeL=36, lean=10, head=10, armR=-4, armL=10, outR=54, outL=56, elbR=40, elbL=40, spreadR=3, spreadL=7)),
                        (.46, dict(hipR=6, kneeR=70, hipL=6, kneeL=44, lean=16, head=0, armR=16, armL=0, outR=54, outL=52, elbR=46, elbL=46, spreadR=6, spreadL=8, turn=.30, twist=10)),
                        (.68, dict(hipR=-4, kneeR=50, hipL=24, kneeL=58, lean=20, head=-6, armR=24, armL=-12, outR=40, outL=40, elbR=56, elbL=56, spreadR=12, spreadL=6, turn=.74, twist=8, roll=6)),
                        (1, dict(hipR=-28, kneeR=18, hipL=58, kneeL=84, lean=30, head=-18, armR=50, armL=-50, outR=18, outL=18, elbR=78, elbL=78, spreadR=5, spreadL=4, turn=1))], True),
- 'kick': keys(10, [(0, dict(hipR=-10, kneeR=40, hipL=22, kneeL=20, lean=8, armL=20, armR=-15, outL=25, outR=20, twist=-6, sway=4)),
-                   (.24, dict(hipR=-42, kneeR=104, hipL=16, kneeL=30, lean=2, armL=60, armR=-42, outL=62, outR=36, twist=-24, sway=14)),
-                   (.36, dict(hipR=4, kneeR=92, hipL=6, kneeL=28, lean=4, armL=20, armR=-8, outL=74, outR=42, twist=-4, sway=0)),
-                   (.46, dict(hipR=36, kneeR=16, hipL=-2, kneeL=20, lean=-2, armL=-14, armR=26, outL=66, outR=44, twist=12, sway=-10, ankR=34)),
-                   (.64, dict(hipR=92, kneeR=6, hipL=-10, kneeL=6, lean=-10, armL=-46, armR=62, outL=48, outR=34, twist=26, sway=-16, air=.07, ankR=26, ankL=26)),
-                   (.80, dict(hipR=66, kneeR=34, hipL=-10, kneeL=8, lean=0, armL=-32, armR=44, outL=34, outR=24, twist=16, sway=-8)),
+ 'kick': keys(10 if FINE else 14, [(0, dict(hipR=-10, kneeR=40, hipL=22, kneeL=20, lean=8, armL=20, armR=-15, outL=25, outR=20, twist=-6, sway=4)),
+                   (.20, dict(hipR=-42, kneeR=104, hipL=16, kneeL=30, lean=2, armL=60, armR=-42, outL=62, outR=36, twist=-24, sway=14)),
+                   (.32, dict(hipR=4, kneeR=92, hipL=6, kneeL=28, lean=4, armL=20, armR=-8, outL=74, outR=42, twist=-4, sway=0)),
+                   (.42, dict(hipR=36, kneeR=16, hipL=-2, kneeL=20, lean=-2, armL=-14, armR=26, outL=66, outR=44, twist=12, sway=-10, ankR=34)),
+                   (.58, dict(hipR=92, kneeR=6, hipL=-10, kneeL=6, lean=-10, armL=-46, armR=62, outL=48, outR=34, twist=26, sway=-16, air=.07, ankR=26, ankL=26)),
+                   (.78, dict(hipR=66, kneeR=34, hipL=-10, kneeL=8, lean=0, armL=-32, armR=44, outL=34, outR=24, twist=16, sway=-8)),
                    (1, dict(hipR=26, kneeR=24, hipL=-12, kneeL=16, lean=8, armL=-10, armR=20, twist=4))]),
  # Passes: the ball leaves on the frame half way through (ACTS in game.config.js holds the matching times).
- 'pass': keys(10, [(0, dict(hipR=-14, kneeR=46, hipL=34, kneeL=18, lean=10, armL=-10, armR=20, outL=26, outR=22, elbR=40, elbL=40)),
+ 'pass': keys(12, [(0, dict(hipR=-14, kneeR=46, hipL=34, kneeL=18, lean=10, armL=-10, armR=20, outL=26, outR=22, elbR=40, elbL=40)),
                    (.24, dict(hipR=-36, kneeR=64, openR=22, hipL=12, kneeL=30, lean=9, armL=44, armR=-36, outL=50, outR=30, elbR=34, elbL=26, twist=-18, sway=8, head=10)),
                    (.52, dict(hipR=14, kneeR=24, openR=66, ankR=-6, hipL=2, kneeL=30, lean=13, armL=4, armR=4, outL=58, outR=38, elbR=30, elbL=26, twist=2, head=14)),
                    (.72, dict(hipR=46, kneeR=12, openR=58, ankR=-6, hipL=-8, kneeL=16, lean=5, armL=-26, armR=36, outL=44, outR=30, elbR=30, elbL=34, twist=16, sway=-8, head=2)),
                    (1, dict(hipR=18, kneeR=18, openR=10, hipL=-8, kneeL=16, lean=8, armL=-8, armR=14, elbR=34, elbL=34, outR=16, outL=18))], True),
- 'longpass': keys(12, [(0, dict(hipR=-22, kneeR=50, hipL=44, kneeL=20, lean=8, armL=-20, armR=30, outL=30, outR=24, elbR=40, elbL=40)),
+ 'longpass': keys(14, [(0, dict(hipR=-22, kneeR=50, hipL=44, kneeL=20, lean=8, armL=-20, armR=30, outL=30, outR=24, elbR=40, elbL=40)),
                        (.26, dict(hipR=-50, kneeR=100, openR=16, hipL=26, kneeL=24, lean=-4, armL=78, armR=-46, outL=66, outR=40, elbL=10, twist=-32, sway=16, roll=-8, head=8)),
                        (.42, dict(hipR=-4, kneeR=84, openR=26, hipL=10, kneeL=30, lean=-8, armL=44, armR=-20, outL=82, outR=46, elbL=8, twist=-10, roll=-12, head=14)),
                        (.52, dict(hipR=34, kneeR=20, openR=30, ankR=30, hipL=0, kneeL=24, lean=-14, armL=4, armR=14, outL=84, outR=48, elbL=10, twist=8, roll=-13, head=18)),
                        (.68, dict(hipR=98, kneeR=8, openR=14, ankR=30, hipL=-12, kneeL=6, lean=-18, armL=-34, armR=62, outL=66, outR=40, twist=30, sway=-18, roll=-8, air=.05, ankL=24, head=8)),
                        (.84, dict(hipR=74, kneeR=34, hipL=-12, kneeL=10, lean=-6, armL=-28, armR=44, outL=44, outR=28, twist=18, sway=-8)),
                        (1, dict(hipR=30, kneeR=24, hipL=-14, kneeL=18, lean=8, armL=-10, armR=18, outL=20, outR=16, twist=4))]),
- 'bouncepass': keys(9, [(0, dict(hipR=-8, kneeR=50, hipL=30, kneeL=22, lean=12, armL=0, armR=10, outL=30, outR=26, elbR=44, elbL=44)),
+ 'bouncepass': keys(11, [(0, dict(hipR=-8, kneeR=50, hipL=30, kneeL=22, lean=12, armL=0, armR=10, outL=30, outR=26, elbR=44, elbL=44)),
                         (.28, dict(hipR=66, kneeR=104, hipL=8, kneeL=34, lean=4, armL=34, armR=-26, outL=62, outR=48, elbL=30, elbR=36, twist=-14, head=14)),
                         (.52, dict(hipR=34, kneeR=14, ankR=-22, hipL=0, kneeL=40, lean=26, armL=6, armR=6, outL=70, outR=58, elbL=24, elbR=24, twist=6, head=4)),
                         (.70, dict(hipR=22, kneeR=46, ankR=-14, hipL=-4, kneeL=34, lean=24, armL=-10, armR=18, outL=54, outR=46, twist=10)),
                         (1, dict(hipR=12, kneeR=20, hipL=-6, kneeL=18, lean=10, outL=20, outR=18, elbR=34, elbL=34))]),
  # Passes for tight spaces, headers and first-time finishes.
- 'chop': keys(10, [(0, dict(hipR=-18, kneeR=58, hipL=28, kneeL=26, lean=10, armL=10, armR=-10, outL=34, outR=26, elbR=48, elbL=48)),
-                   (.24, dict(hipR=-38, kneeR=94, openR=10, hipL=14, kneeL=40, lean=6, armL=62, armR=-38, outL=62, outR=38, elbR=40, elbL=24, twist=-22, sway=10, head=4)),
-                   (.48, dict(hipR=46, kneeR=38, openR=64, ankR=0, spreadR=-10, hipL=2, kneeL=54, lean=16, armL=0, armR=16, outL=70, outR=54, elbR=34, elbL=28, twist=12, roll=8, head=8)),
-                   (.68, dict(hipR=38, kneeR=56, openR=36, spreadR=-26, hipL=-6, kneeL=50, lean=22, armL=-24, armR=34, outL=56, outR=50, elbR=48, elbL=48, twist=24, roll=15, head=-4)),
-                   (1, dict(hipR=60, kneeR=84, hipL=-32, kneeL=16, lean=32, head=-18, armL=52, armR=-54, outR=18, outL=18, elbR=80, elbL=80, twist=12, roll=7))], True),
- 'dragpass': keys(12, [(0, dict(hipR=60, kneeR=42, ankR=-6, hipL=-2, kneeL=24, lean=-2, head=12, armR=-16, armL=22, outR=40, outL=44, elbR=40, elbL=40)),
+ 'chop': keys(18, [(0, dict(hipR=-16, kneeR=52, hipL=30, kneeL=24, lean=12, armL=14, armR=-12, outL=34, outR=28, elbR=50, elbL=50)),
+                   (.17, dict(hipR=-34, kneeR=70, openR=14, spreadR=22, hipL=20, kneeL=26, spreadL=6, lean=4, armL=40, armR=-30, outL=78, outR=62, elbR=22, elbL=16, twist=-26, sway=10, head=6)),
+                   (.32, dict(hipR=-22, kneeR=36, openR=24, spreadR=44, hipL=10, kneeL=32, spreadL=10, lean=0, armL=22, armR=-12, outL=100, outR=96, elbR=8, elbL=8, twist=-30, sway=8, roll=-8, head=10)),
+                   (.46, dict(hipR=34, kneeR=30, openR=58, spreadR=4, hipL=0, kneeL=58, spreadL=16, lean=18, armL=0, armR=10, outL=96, outR=80, elbR=18, elbL=14, twist=4, roll=6, head=12)),
+                   (.60, dict(hipR=44, kneeR=44, openR=50, spreadR=-22, hipL=-6, kneeL=72, spreadL=24, lean=30, armL=-20, armR=30, outL=74, outR=60, elbR=36, elbL=30, twist=24, roll=20, head=2)),
+                   (.78, dict(hipR=26, kneeR=70, openR=14, spreadR=-8, hipL=-26, kneeL=30, spreadL=22, lean=40, armL=36, armR=-24, outL=36, outR=34, elbR=70, elbL=66, twist=14, roll=16, head=-14)),
+                   (1, dict(hipR=74, kneeR=92, hipL=-36, kneeL=12, lean=36, head=-20, armL=56, armR=-56, outR=18, outL=18, elbR=82, elbL=82, twist=12, roll=5))]),
+ # More ways to hit it. Every one meets the ball at .42.
+ 'curl': keys(14, [(0, dict(hipR=-18, kneeR=48, hipL=40, kneeL=16, lean=8, armL=-6, armR=16, outL=34, outR=26, elbR=36, elbL=36)),
+                   (.20, dict(hipR=-46, kneeR=92, openR=30, spreadR=18, hipL=22, kneeL=24, lean=-2, armL=70, armR=-40, outL=88, outR=44, elbL=8, elbR=26, twist=-32, sway=14, roll=-8, head=8)),
+                   (.42, dict(hipR=30, kneeR=18, openR=58, ankR=2, spreadR=18, hipL=0, kneeL=28, lean=-10, armL=14, armR=10, outL=94, outR=52, elbL=8, elbR=24, twist=6, roll=-17, head=16)),
+                   (.60, dict(hipR=80, kneeR=14, openR=30, spreadR=-16, hipL=-8, kneeL=12, lean=-10, armL=-30, armR=52, outL=78, outR=44, elbL=16, elbR=24, twist=36, sway=-14, roll=-9, head=8, ankL=20, air=.03)),
+                   (.80, dict(hipR=50, kneeR=42, spreadR=-20, hipL=-10, kneeL=16, lean=2, armL=-28, armR=40, outL=48, outR=34, twist=26, roll=0)),
+                   (1, dict(hipR=20, kneeR=28, hipL=-10, kneeL=24, lean=12, armL=-8, armR=16, outL=24, outR=20, elbR=40, elbL=40, twist=6))]),
+ 'blast': keys(16, [(0, dict(hipR=-20, kneeR=60, hipL=48, kneeL=18, lean=14, armL=-14, armR=26, outL=30, outR=24, elbR=44, elbL=44)),
+                    (.20, dict(hipR=-60, kneeR=116, hipL=30, kneeL=22, lean=6, armL=98, armR=-56, outL=70, outR=40, elbL=6, elbR=30, twist=-38, sway=18, head=6)),
+                    (.42, dict(hipR=26, kneeR=14, ankR=34, hipL=0, kneeL=24, lean=14, armL=4, armR=14, outL=80, outR=48, elbL=10, elbR=30, twist=10, sway=-6, head=14)),
+                    (.58, dict(hipR=104, kneeR=4, ankR=30, hipL=-26, kneeL=26, lean=0, armL=-48, armR=70, outL=60, outR=40, twist=36, sway=-20, air=.24, ankL=28, head=4)),
+                    (.74, dict(hipR=62, kneeR=24, hipL=-42, kneeL=74, lean=20, armL=-30, armR=44, outL=50, outR=40, twist=22, sway=-8, air=.16, head=-4)),
+                    (.88, dict(hipR=22, kneeR=44, hipL=-10, kneeL=96, lean=30, armL=16, armR=-6, outL=36, outR=34, elbR=54, elbL=54, head=-10)),
+                    (1, dict(hipR=-14, kneeR=20, hipL=46, kneeL=80, lean=20, armL=-24, armR=28, outL=20, outR=20, elbR=66, elbL=66, head=-8))]),
+ 'trivela': keys(14, [(0, dict(hipR=-14, kneeR=52, hipL=40, kneeL=20, lean=14, armL=-8, armR=16, outL=30, outR=26, elbR=44, elbL=44)),
+                      (.20, dict(hipR=-42, kneeR=98, openR=-18, spreadR=-10, hipL=22, kneeL=28, lean=10, armL=58, armR=-40, outL=76, outR=44, elbL=12, elbR=28, twist=-20, sway=8, head=8)),
+                      (.42, dict(hipR=30, kneeR=20, openR=-42, ankR=28, spreadR=-10, hipL=0, kneeL=30, lean=8, armL=24, armR=4, outL=90, outR=56, elbL=8, elbR=20, twist=0, roll=8, head=14)),
+                      (.60, dict(hipR=66, kneeR=22, openR=-40, ankR=22, spreadR=38, hipL=-8, kneeL=18, lean=-2, armL=18, armR=20, outL=80, outR=74, elbL=14, elbR=16, twist=-20, roll=14, head=4, air=.03)),
+                      (.80, dict(hipR=40, kneeR=48, spreadR=28, hipL=-8, kneeL=22, lean=8, armL=0, armR=18, outL=50, outR=50, twist=-12, roll=6)),
+                      (1, dict(hipR=18, kneeR=30, hipL=-10, kneeL=26, lean=14, armL=-8, armR=14, outL=24, outR=24, elbR=46, elbL=46))]),
+ 'poke': keys(11, [(0, dict(hipR=-14, kneeR=44, hipL=34, kneeL=30, lean=20, armL=0, armR=10, outL=34, outR=30, elbR=50, elbL=50)),
+                   (.20, dict(hipR=-16, kneeR=66, hipL=20, kneeL=36, lean=20, armL=26, armR=-18, outL=56, outR=40, elbR=40, elbL=36, twist=-12, head=4)),
+                   (.42, dict(hipR=50, kneeR=12, ankR=-4, hipL=-6, kneeL=36, lean=20, armL=-6, armR=16, outL=66, outR=52, elbR=34, elbL=30, twist=10, head=0)),
+                   (.60, dict(hipR=60, kneeR=12, ankR=0, hipL=-16, kneeL=32, lean=16, armL=-20, armR=26, outL=56, outR=46, twist=16)),
+                   (1, dict(hipR=10, kneeR=24, hipL=10, kneeL=60, lean=20, armL=-14, armR=16, outR=22, outL=24, elbR=60, elbL=60))]),
+ # Riding a tackle, being caught by one, and being sent the wrong way
+ 'hurdle': keys(14, [(0, dict(hipR=12, kneeR=30, hipL=-18, kneeL=46, lean=16, armR=-20, armL=24, outR=26, outL=26, elbR=60, elbL=60)),
+                     (.16, dict(hipR=34, kneeR=74, hipL=8, kneeL=52, lean=22, armR=-40, armL=-26, outR=34, outL=38, elbR=40, elbL=40, head=-4)),
+                     (.40, dict(hipR=98, kneeR=70, hipL=-22, kneeL=70, lean=14, armR=30, armL=44, outR=76, outL=84, elbR=26, elbL=24, air=.72, head=6)),
+                     (.60, dict(hipR=84, kneeR=24, hipL=30, kneeL=122, spreadL=16, lean=18, armR=10, armL=20, outR=92, outL=94, elbR=16, elbL=16, air=.80, head=8)),
+                     (.80, dict(hipR=34, kneeR=22, hipL=74, kneeL=104, lean=24, armR=-10, armL=2, outR=66, outL=64, elbR=34, elbL=34, air=.22, head=0)),
+                     (1, dict(hipR=-14, kneeR=34, hipL=52, kneeL=62, lean=26, armR=26, armL=-28, outR=26, outL=26, elbR=66, elbL=66, head=-10))]),
+ 'trip': keys(15, [(0, dict(hipR=-14, kneeR=46, hipL=32, kneeL=30, lean=16, armR=24, armL=-20, outR=22, outL=24, elbR=60, elbL=60)),
+                   (.15, dict(pitch=10, hipR=-34, kneeR=104, hipL=12, kneeL=44, lean=30, armR=50, armL=46, outR=48, outL=54, elbR=40, elbL=36, head=-14)),
+                   (.36, dict(pitch=40, hipR=-20, kneeR=80, hipL=34, kneeL=70, lean=26, armR=96, armL=112, outR=40, outL=44, elbR=24, elbL=20, air=.16, head=-26, roll=8)),
+                   (.56, dict(pitch=74, hipR=-8, kneeR=54, hipL=6, kneeL=66, lean=12, armR=130, armL=146, outR=26, outL=30, elbR=36, elbL=26, air=.14, head=-24, roll=10)),
+                   (.70, dict(pitch=88, hipR=-22, kneeR=62, hipL=-10, kneeL=40, lean=-4, armR=140, armL=156, outR=30, outL=34, elbR=60, elbL=40, head=-14)),
+                   (.84, dict(pitch=86, hipR=-6, kneeR=30, hipL=0, kneeL=16, lean=2, armR=130, armL=146, outR=34, outL=36, elbR=76, elbL=60, air=.03, head=-4)),
+                   (1, dict(pitch=88, hipR=4, kneeR=12, hipL=-2, kneeL=20, lean=2, armR=120, armL=130, outR=36, outL=38, elbR=90, elbL=80, head=4))]),
+ 'rise': keys(15, [(0, dict(pitch=88, hipR=4, kneeR=12, hipL=-2, kneeL=20, lean=2, armR=120, armL=130, outR=36, outL=38, elbR=90, elbL=80, head=4)),
+                   (.24, dict(pitch=70, hipR=10, kneeR=30, hipL=34, kneeL=80, lean=-6, armR=84, armL=88, outR=22, outL=22, elbR=22, elbL=20, head=-22)),
+                   (.48, dict(pitch=38, hipR=6, kneeR=74, hipL=92, kneeL=112, lean=20, armR=62, armL=54, outR=18, outL=22, elbR=8, elbL=30, head=-24)),
+                   (.70, dict(pitch=6, hipR=-4, kneeR=58, hipL=78, kneeL=84, lean=40, armR=20, armL=44, outR=24, outL=26, elbR=40, elbL=60, head=-20)),
+                   (1, dict(hipR=18, kneeR=20, hipL=-10, kneeL=16, lean=10, armR=6, armL=4, outR=18, outL=18, elbR=34, elbL=34, head=-4))]),
+ 'buckle': keys(14, [(0, dict(hipR=36, kneeR=56, hipL=24, kneeL=52, lean=20, head=-14, armR=14, armL=14, outR=40, outL=40, elbR=48, elbL=48, spread=14)),
+                     (.22, dict(hipR=30, kneeR=64, spreadR=40, hipL=10, kneeL=60, spreadL=4, lean=24, roll=16, twist=22, armR=-10, armL=40, outR=70, outL=96, elbR=30, elbL=20, head=-6)),
+                     (.44, dict(pitch=-10, hipR=58, kneeR=92, spreadR=26, hipL=44, kneeL=84, spreadL=16, lean=10, roll=8, twist=-14, armR=-30, armL=10, outR=74, outL=84, elbR=14, elbL=14, head=8)),
+                     (.66, dict(pitch=-34, hipR=96, kneeR=60, hipL=84, kneeL=82, spread=14, lean=24, armR=-54, armL=-46, outR=34, outL=38, elbR=6, elbL=8, head=4, air=0)),
+                     (.82, dict(pitch=-38, hipR=104, kneeR=66, hipL=92, kneeL=90, spread=14, lean=34, armR=-50, armL=-46, outR=30, outL=34, elbR=10, elbL=10, head=0, air=.04)),
+                     (1, dict(pitch=-36, hipR=100, kneeR=74, hipL=88, kneeL=96, spread=14, lean=36, armR=-46, armL=20, outR=28, outL=24, elbR=10, elbL=60, head=12))]),
+ 'wrongfoot': keys(15, [(0, dict(hipR=36, kneeR=56, hipL=24, kneeL=52, lean=20, head=-14, armR=14, armL=14, outR=40, outL=40, elbR=48, elbL=48, spread=14)),
+                        (.20, dict(hipR=34, kneeR=50, spreadR=40, hipL=6, kneeL=34, spreadL=22, lean=24, roll=18, twist=20, armR=10, armL=34, outR=56, outL=96, elbR=36, elbL=16, head=-8)),
+                        (.42, dict(hipR=44, kneeR=86, spreadR=40, hipL=-10, kneeL=22, spreadL=40, lean=32, roll=22, twist=26, armR=44, armL=20, outR=30, outL=106, elbR=10, elbL=10, head=-10)),
+                        (.60, dict(hipR=36, kneeR=88, spreadR=34, hipL=-4, kneeL=34, spreadL=30, lean=26, roll=2, twist=-26, armR=10, armL=-20, outR=70, outL=80, elbR=24, elbL=26, head=0)),
+                        (.80, dict(hipR=-10, kneeR=62, spreadR=14, hipL=44, kneeL=66, spreadL=12, lean=30, roll=-10, twist=-18, armR=36, armL=-34, outR=48, outL=44, elbR=50, elbL=50, head=-12)),
+                        (1, dict(hipR=-26, kneeR=40, hipL=50, kneeL=60, lean=28, armR=34, armL=-34, outR=26, outL=26, elbR=70, elbL=70, head=-14))]),
+ 'dragpass': keys(14, [(0, dict(hipR=60, kneeR=42, ankR=-6, hipL=-2, kneeL=24, lean=-2, head=12, armR=-16, armL=22, outR=40, outL=44, elbR=40, elbL=40)),
                        (.27, dict(hipR=32, kneeR=66, ankR=10, hipL=4, kneeL=38, lean=12, head=12, armR=4, armL=6, outR=54, outL=58, elbR=36, elbL=36)),
                        (.42, dict(hipR=-16, kneeR=62, openR=38, hipL=8, kneeL=36, lean=12, head=12, armR=-26, armL=36, outR=40, outL=60, elbR=34, elbL=26, twist=-16)),
                        (.56, dict(hipR=16, kneeR=22, openR=68, ankR=-6, hipL=2, kneeL=32, lean=14, head=14, armR=6, armL=2, outR=42, outL=62, elbR=30, elbL=26, twist=4)),
                        (.74, dict(hipR=46, kneeR=12, openR=58, ankR=-6, hipL=-8, kneeL=18, lean=6, armR=34, armL=-26, outR=30, outL=46, elbR=30, elbL=34, twist=16, sway=-8)),
                        (1, dict(hipR=16, kneeR=18, openR=8, hipL=-8, kneeL=16, lean=8, armR=12, armL=-6, outR=16, outL=18, elbR=34, elbL=34))], True),
- 'outpass': keys(9, [(0, dict(hipR=-10, kneeR=48, hipL=30, kneeL=20, lean=12, armL=-6, armR=14, outL=28, outR=22, elbR=44, elbL=44)),
+ 'outpass': keys(11, [(0, dict(hipR=-10, kneeR=48, hipL=30, kneeL=20, lean=12, armL=-6, armR=14, outL=28, outR=22, elbR=44, elbL=44)),
                      (.25, dict(hipR=-28, kneeR=80, openR=-16, spreadR=-12, hipL=14, kneeL=34, lean=12, armL=40, armR=-30, outL=54, outR=32, elbR=36, elbL=28, twist=-14, head=8)),
                      (.46, dict(hipR=24, kneeR=24, openR=-40, spreadR=-10, ankR=24, hipL=2, kneeL=34, lean=10, armL=16, armR=0, outL=66, outR=44, elbR=32, elbL=22, twist=2, roll=6, head=12)),
                      (.70, dict(hipR=46, kneeR=30, openR=-44, spreadR=30, ankR=20, hipL=-6, kneeL=26, lean=4, armL=-4, armR=22, outL=60, outR=48, elbR=36, elbL=30, twist=-12, roll=11, head=0)),
                      (1, dict(hipR=18, kneeR=22, hipL=-8, kneeL=18, lean=10, armL=-8, armR=14, outR=18, outL=20, elbR=40, elbL=40))], True),
- 'backheel': keys(9, [(0, dict(hipR=20, kneeR=44, hipL=6, kneeL=24, lean=8, armR=-8, armL=14, outR=28, outL=30, elbR=44, elbL=44)),
+ 'backheel': keys(11, [(0, dict(hipR=20, kneeR=44, hipL=6, kneeL=24, lean=8, armR=-8, armL=14, outR=28, outL=30, elbR=44, elbL=44)),
                       (.24, dict(hipR=54, kneeR=34, hipL=-4, kneeL=30, lean=2, armR=-26, armL=34, outR=40, outL=48, elbR=36, elbL=36, head=8)),
                       (.48, dict(hipR=-14, kneeR=70, ankR=-18, hipL=8, kneeL=36, lean=20, armR=26, armL=-12, outR=52, outL=54, elbR=40, elbL=40, twist=10, head=4)),
                       (.70, dict(hipR=-34, kneeR=100, ankR=-18, hipL=14, kneeL=34, lean=26, armR=40, armL=-26, outR=48, outL=44, elbR=44, elbL=44, twist=16, head=-8)),
                       (1, dict(hipR=4, kneeR=34, hipL=6, kneeL=18, lean=10, armR=8, armL=0, outR=20, outL=20, elbR=40, elbL=40))], True),
- 'dummy': keys(10, [(0, dict(hipR=24, kneeR=48, hipL=10, kneeL=42, lean=18, armR=14, armL=14, outR=36, outL=36, elbR=50, elbL=50, spread=8)),
+ 'dummy': keys(12, [(0, dict(hipR=24, kneeR=48, hipL=10, kneeL=42, lean=18, armR=14, armL=14, outR=36, outL=36, elbR=50, elbL=50, spread=8)),
                     (.26, dict(hipR=66, kneeR=70, hipL=-2, kneeL=38, spreadR=8, spreadL=10, lean=12, armR=-24, armL=34, outR=50, outL=56, elbR=36, elbL=30, twist=-12, head=8)),
                     (.52, dict(hipR=48, kneeR=14, hipL=-30, kneeL=18, spreadR=22, spreadL=16, lean=8, armR=-14, armL=18, outR=72, outL=74, elbR=22, elbL=22, twist=-4, air=.10, head=14)),
                     (.76, dict(hipR=30, kneeR=40, hipL=-18, kneeL=52, spreadR=20, spreadL=6, lean=20, armR=-6, armL=10, outR=52, outL=52, elbR=40, elbL=40, twist=14, roll=8, head=-4)),
                     (1, dict(hipR=-14, kneeR=26, hipL=36, kneeL=54, lean=18, armR=26, armL=-24, outR=22, outL=22, elbR=64, elbL=64, head=-8))], True),
- 'header': keys(11, [(0, dict(hipR=40, kneeR=72, hipL=30, kneeL=66, lean=24, head=-24, armR=-34, armL=-34, outR=24, outL=24, elbR=40, elbL=40)),
+ 'header': keys(13, [(0, dict(hipR=40, kneeR=72, hipL=30, kneeL=66, lean=24, head=-24, armR=-34, armL=-34, outR=24, outL=24, elbR=40, elbL=40)),
                      (.24, dict(hipR=-10, kneeR=44, hipL=6, kneeL=30, lean=-16, head=-16, armR=48, armL=48, outR=48, outL=48, elbR=64, elbL=64, air=.42)),
                      (.42, dict(hipR=-18, kneeR=62, hipL=-8, kneeL=70, lean=20, head=10, armR=-8, armL=-8, outR=62, outL=62, elbR=64, elbL=64, air=.62)),
                      (.60, dict(hipR=12, kneeR=40, hipL=18, kneeL=34, lean=34, head=22, armR=-34, armL=-34, outR=46, outL=46, elbR=40, elbL=40, air=.36)),
                      (.80, dict(hipR=44, kneeR=74, hipL=30, kneeL=64, lean=26, head=-10, armR=10, armL=10, outR=40, outL=40, elbR=40, elbL=40)),
                      (1, dict(hipR=16, kneeR=26, hipL=2, kneeL=20, lean=12, armR=8, armL=4, outR=20, outL=20, elbR=36, elbL=36))]),
- 'volley': keys(10, [(0, dict(hipR=-10, kneeR=50, hipL=24, kneeL=26, lean=6, armL=20, armR=-14, outL=40, outR=30, elbL=30, elbR=40)),
+ 'volley': keys(14, [(0, dict(hipR=-10, kneeR=50, hipL=24, kneeL=26, lean=6, armL=20, armR=-14, outL=40, outR=30, elbL=30, elbR=40)),
                      (.22, dict(hipR=-26, kneeR=98, spreadR=34, hipL=8, kneeL=26, lean=0, armL=66, armR=-40, outL=72, outR=52, elbL=12, elbR=30, twist=-30, roll=12, head=-4)),
                      (.42, dict(hipR=74, kneeR=10, spreadR=36, ankR=30, hipL=-4, kneeL=24, lean=-12, armL=20, armR=10, outL=84, outR=60, elbL=10, elbR=24, twist=4, roll=24, head=4)),
                      (.60, dict(hipR=100, kneeR=8, spreadR=6, ankR=30, hipL=-12, kneeL=12, lean=-14, armL=-28, armR=50, outL=66, outR=46, elbL=20, elbR=20, twist=34, roll=14, ankL=24, air=.05)),
                      (.80, dict(hipR=54, kneeR=48, spreadR=-10, hipL=-6, kneeL=24, lean=8, armL=-30, armR=36, outL=46, outR=36, twist=26, roll=4)),
                      (1, dict(hipR=20, kneeR=26, hipL=-10, kneeL=20, lean=12, armL=-8, armR=14, outL=20, outR=18, elbR=36, elbL=36))]),
- 'scissors': keys(12, [(0, dict(hipR=20, kneeR=64, hipL=36, kneeL=62, lean=16, head=-24, armR=-30, armL=-30, outR=30, outL=30, elbR=30, elbL=30)),
+ 'scissors': keys(16, [(0, dict(hipR=20, kneeR=64, hipL=36, kneeL=62, lean=16, head=-24, armR=-30, armL=-30, outR=30, outL=30, elbR=30, elbL=30)),
                        (.20, dict(pitch=-30, hipR=-8, kneeR=56, hipL=84, kneeL=50, lean=-6, head=8, armR=30, armL=40, outR=60, outL=60, elbR=20, elbL=20, air=.45)),
                        (.40, dict(pitch=-80, hipR=98, kneeR=8, ankR=24, hipL=36, kneeL=84, lean=4, head=20, armR=-26, armL=-10, outR=74, outL=70, elbR=10, elbL=10, air=.92)),
                        (.56, dict(pitch=-94, hipR=122, kneeR=18, ankR=24, hipL=10, kneeL=60, lean=10, head=24, armR=-40, armL=-34, outR=60, outL=60, elbR=14, elbL=14, air=.55)),
                        (.72, dict(pitch=-84, hipR=78, kneeR=40, hipL=40, kneeL=72, lean=14, head=24, armR=-46, armL=-46, outR=50, outL=50, elbR=30, elbL=30)),
                        (.86, dict(pitch=-62, hipR=62, kneeR=74, hipL=44, kneeL=84, lean=22, head=10, armR=-50, armL=-44, outR=30, outL=36, elbR=20, elbL=20)),
                        (1, dict(pitch=-44, hipR=70, kneeR=104, hipL=48, kneeL=100, lean=30, head=-6, armR=-44, armL=-10, outR=26, outL=30, elbR=16, elbL=40))]),
- 'dink': keys(10, [(0, dict(hipR=-10, kneeR=42, hipL=26, kneeL=20, lean=8, armL=14, armR=-10, outL=30, outR=24, elbR=40, elbL=40)),
+ 'dink': keys(13, [(0, dict(hipR=-10, kneeR=42, hipL=26, kneeL=20, lean=8, armL=14, armR=-10, outL=30, outR=24, elbR=40, elbL=40)),
                    (.22, dict(hipR=-24, kneeR=72, hipL=12, kneeL=30, lean=8, armL=40, armR=-26, outL=54, outR=36, elbR=34, elbL=24, twist=-12, head=8)),
                    (.42, dict(hipR=24, kneeR=30, ankR=-14, hipL=2, kneeL=36, lean=0, armL=20, armR=6, outL=70, outR=52, elbR=28, elbL=18, twist=2, head=12)),
                    (.58, dict(hipR=62, kneeR=56, ankR=-16, hipL=-4, kneeL=26, lean=-12, armL=6, armR=16, outL=76, outR=60, elbR=26, elbL=18, twist=6, head=-6)),
                    (.80, dict(hipR=52, kneeR=62, ankR=-10, hipL=-6, kneeL=16, lean=-8, armL=0, armR=14, outL=56, outR=46, elbR=30, elbL=26, head=-10)),
                    (1, dict(hipR=14, kneeR=22, hipL=-6, kneeL=14, lean=4, armL=2, armR=8, outL=22, outR=20, elbR=34, elbL=34, head=-6))], True),
  # Keeper: gather, throw, bowl, punt. The ball follows ACTS in game.config.js.
- 'gkcatch': keys(6, [(0, dict(READY)), (.34, dict(hipR=24, kneeR=40, hipL=20, kneeL=40, lean=14, armR=84, armL=84, elbR=14, elbL=14, outR=-6, outL=-6, spread=10, head=-4)),
+ 'gkcatch': keys(9, [(0, dict(READY)), (.34, dict(hipR=24, kneeR=40, hipL=20, kneeL=40, lean=14, armR=84, armL=84, elbR=14, elbL=14, outR=-6, outL=-6, spread=10, head=-4)),
                      (.67, dict(hipR=30, kneeR=52, hipL=14, kneeL=44, lean=26, armR=44, armL=44, elbR=104, elbL=104, outR=-18, outL=-18, spread=8, head=10)), (1, dict(HOLD))], True),
- 'gkscoop': keys(8, [(0, dict(READY)), (.30, dict(hipR=84, kneeR=104, hipL=16, kneeL=108, lean=50, armR=62, armL=62, elbR=4, elbL=4, outR=-8, outL=-8, spread=8, head=-20)),
+ 'gkscoop': keys(11, [(0, dict(READY)), (.30, dict(hipR=84, kneeR=104, hipL=16, kneeL=108, lean=50, armR=62, armL=62, elbR=4, elbL=4, outR=-8, outL=-8, spread=8, head=-20)),
                      (.60, dict(hipR=78, kneeR=96, hipL=14, kneeL=100, lean=40, armR=52, armL=52, elbR=98, elbL=98, outR=-18, outL=-18, spread=6, head=6)), (1, dict(HOLD))], True),
- 'gkroll': keys(9, [(0, dict(HOLD)), (.30, dict(hipR=-18, kneeR=42, hipL=42, kneeL=36, lean=22, armR=-72, elbR=4, outR=12, armL=44, elbL=14, outL=30, twist=-24, head=-8)),
+ 'gkroll': keys(12, [(0, dict(HOLD)), (.30, dict(hipR=-18, kneeR=42, hipL=42, kneeL=36, lean=22, armR=-72, elbR=4, outR=12, armL=44, elbL=14, outL=30, twist=-24, head=-8)),
                     (.55, dict(hipR=-34, kneeR=78, hipL=84, kneeL=88, lean=48, armR=52, elbR=4, outR=4, armL=-10, elbL=30, outL=44, twist=14, head=-26)),
                     (.75, dict(hipR=-34, kneeR=72, hipL=78, kneeL=80, lean=38, armR=108, elbR=12, outR=2, armL=-34, elbL=40, outL=36, twist=26, head=-26)),
                     (1, dict(hipR=6, kneeR=16, hipL=10, kneeL=18, lean=8, armR=30, armL=10, elbR=40, elbL=40))], True),
- 'gkthrow': keys(11, [(0, dict(HOLD)), (.28, dict(hipR=-10, kneeR=34, hipL=40, kneeL=30, lean=-10, armR=-92, elbR=16, outR=16, armL=96, elbL=6, outL=8, twist=-38, sway=-10, head=4)),
+ 'gkthrow': keys(14, [(0, dict(HOLD)), (.28, dict(hipR=-10, kneeR=34, hipL=40, kneeL=30, lean=-10, armR=-92, elbR=16, outR=16, armL=96, elbL=6, outL=8, twist=-38, sway=-10, head=4)),
                       (.2801, dict(hipR=-10, kneeR=34, hipL=40, kneeL=30, lean=-10, armR=268, elbR=16, outR=16, armL=96, elbL=6, outL=8, twist=-38, sway=-10, head=4)),
                       (.46, dict(hipR=-20, kneeR=26, hipL=34, kneeL=22, lean=0, armR=186, elbR=22, outR=10, armL=50, elbL=30, outL=20, twist=-2, head=-2)),
                       (.56, dict(hipR=-28, kneeR=30, hipL=32, kneeL=30, lean=14, armR=140, elbR=6, outR=4, armL=10, elbL=60, outL=26, twist=26, sway=8, head=-8)),
                       (.76, dict(hipR=-20, kneeR=58, hipL=34, kneeL=42, lean=36, armR=44, elbR=10, outR=-14, armL=-28, elbL=60, outL=26, twist=36, sway=10, head=-20)),
                       (1, dict(hipR=12, kneeR=22, hipL=4, kneeL=16, lean=10, armR=16, armL=6, elbR=36, elbL=36))]),
- 'gkpunt': keys(13, [(0, dict(HOLD)), (.20, dict(hipR=30, kneeR=26, hipL=-22, kneeL=36, lean=10, armR=64, armL=64, elbR=20, elbL=20, outR=-8, outL=-4)),
+ 'gkpunt': keys(16, [(0, dict(HOLD)), (.20, dict(hipR=30, kneeR=26, hipL=-22, kneeL=36, lean=10, armR=64, armL=64, elbR=20, elbL=20, outR=-8, outL=-4)),
                      (.40, dict(hipR=-44, kneeR=92, hipL=34, kneeL=16, lean=4, armR=46, armL=78, elbR=14, elbL=10, outR=14, outL=48, twist=-22, sway=14, head=10)),
                      (.52, dict(hipR=2, kneeR=76, hipL=10, kneeL=24, lean=-4, armR=4, armL=50, elbR=26, elbL=8, outR=40, outL=74, twist=-4, head=12)),
                      (.60, dict(hipR=54, kneeR=14, ankR=32, hipL=0, kneeL=18, lean=-10, armR=-8, armL=20, outR=48, outL=76, elbL=10, twist=12, sway=-10, head=8)),
@@ -425,16 +485,33 @@ A = {
                      (.88, dict(hipR=66, kneeR=40, hipL=-10, kneeL=12, lean=2, armR=-14, armL=36, outR=30, outL=34, twist=14, sway=-6)),
                      (1, dict(hipR=24, kneeR=22, hipL=-10, kneeL=16, lean=8, armR=4, armL=12, elbR=34, elbL=34, outR=16, outL=16))]),
  'gkshuffle': [dict(READY, spreadR=16 + 13 * C(i / 8), spreadL=16 + 13 * C(i / 8), kneeR=58 - 14 * S(i / 8), kneeL=58 + 14 * S(i / 8), air=.05 * max(0, S(2 * i / 8)), outR=44, outL=44) for i in range(8)],
- 'slide': keys(6, [(0, dict(pitch=-22, hipR=50, kneeR=22, hipL=38, kneeL=80, lean=14, armR=-35, armL=50, outR=35, outL=50)),
+ 'slide': keys(6 if FINE else 14, [(0, dict(pitch=-14, hipR=44, kneeR=30, hipL=30, kneeL=76, lean=14, armR=-35, armL=50, outR=35, outL=50)),
+                   (.16, dict(pitch=-60, hipR=28, kneeR=0, hipL=62, kneeL=112, lean=26, armR=-62, armL=50, outR=30, outL=65, head=22)),
+                   (.60, dict(pitch=-58, hipR=34, kneeR=6, hipL=58, kneeL=108, lean=30, armR=-58, armL=70, outR=30, outL=60, head=20)),
+                   (.80, dict(pitch=-26, hipR=72, kneeR=70, hipL=34, kneeL=116, lean=44, armR=-44, armL=40, outR=30, outL=40, head=-6)),
+                   (1, dict(hipR=46, kneeR=70, hipL=-6, kneeL=54, lean=30, armR=-10, armL=26, outR=26, outL=30, elbR=50, elbL=50, head=-14))] if not FINE else
+                  [(0, dict(pitch=-22, hipR=50, kneeR=22, hipL=38, kneeL=80, lean=14, armR=-35, armL=50, outR=35, outL=50)),
                    (.34, dict(pitch=-62, hipR=26, kneeR=0, hipL=62, kneeL=112, lean=26, armR=-62, armL=50, outR=30, outL=65, head=22)),
                    (1, dict(pitch=-58, hipR=32, kneeR=6, hipL=58, kneeL=108, lean=30, armR=-58, armL=70, outR=30, outL=60, head=20))]),
- 'dive': keys(8, [(0, dict(READY, pitch=8, hipR=52, kneeR=84, hipL=46, kneeL=80, armR=10, armL=10, outR=30, outL=30)), (.16, dict(STRETCH, pitch=40, hipR=-24, kneeR=8, hipL=44, kneeL=84, armR=120, armL=130, air=.06, x=-.25)),
+ 'dive': keys(8 if FINE else 12, [(0, dict(READY, pitch=8, hipR=52, kneeR=84, hipL=46, kneeL=80, armR=10, armL=10, outR=30, outL=30)), (.16, dict(STRETCH, pitch=40, hipR=-24, kneeR=8, hipL=44, kneeL=84, armR=120, armL=130, air=.06, x=-.25)),
                   (.36, dict(STRETCH, pitch=74, air=.62, x=-.55)), (.58, dict(STRETCH, pitch=88, air=.70, x=-.6)), (.80, dict(STRETCH, pitch=92, air=.16, x=-.6)), (1, dict(STRETCH, pitch=86, armR=146, armL=160, elbR=20, elbL=16, kneeL=74, hipL=34, x=-.6))]),
- 'divelow': keys(8, [(0, dict(READY, pitch=10, hipR=60, kneeR=96, hipL=50, kneeL=88, armR=20, armL=20, outR=24, outL=24)), (.18, dict(STRETCH, pitch=52, hipR=-10, kneeR=30, hipL=54, kneeL=96, armR=120, armL=112, x=-.3)),
+ 'divelow': keys(12, [(0, dict(READY, pitch=10, hipR=60, kneeR=96, hipL=50, kneeL=88, armR=20, armL=20, outR=24, outL=24)), (.18, dict(STRETCH, pitch=52, hipR=-10, kneeR=30, hipL=54, kneeL=96, armR=120, armL=112, x=-.3)),
                      (.42, dict(STRETCH, pitch=84, hipL=40, kneeL=82, air=.05, x=-.6)), (.72, dict(STRETCH, pitch=88, hipL=30, kneeL=70, x=-.6)), (1, dict(STRETCH, pitch=86, armR=146, armL=156, elbR=24, elbL=20, hipL=40, kneeL=88, x=-.6))]),
- 'getup': keys(9, [(0, dict(STRETCH, pitch=86, armR=146, armL=160, elbR=20, elbL=16, kneeL=74, hipL=34, x=-.6)), (.26, dict(pitch=70, hipR=40, kneeR=84, hipL=70, kneeL=112, armR=96, armL=90, elbR=40, elbL=30, lean=6, head=-24, x=-.5)),
+ 'getup': keys(13, [(0, dict(STRETCH, pitch=86, armR=146, armL=160, elbR=20, elbL=16, kneeL=74, hipL=34, x=-.6)), (.26, dict(pitch=70, hipR=40, kneeR=84, hipL=70, kneeL=112, armR=96, armL=90, elbR=40, elbL=30, lean=6, head=-24, x=-.5)),
                    (.55, dict(pitch=22, hipR=22, kneeR=110, hipL=96, kneeL=96, armR=46, armL=36, elbR=30, elbL=50, outR=18, outL=26, lean=34, head=-24, x=-.2)),
                    (.78, dict(READY, hipR=52, kneeR=84, hipL=60, kneeL=88, lean=34, head=-22)), (1, dict(READY))], True),
+ 'palm': keys(13, [(0, dict(READY, pitch=8, hipR=52, kneeR=84, hipL=46, kneeL=80, armR=10, armL=10, outR=30, outL=30)),
+                   (.16, dict(pitch=38, hipR=-20, kneeR=10, hipL=60, kneeL=92, armR=60, armL=140, outR=20, outL=8, elbR=60, elbL=10, air=.08, x=-.25, head=-20)),
+                   (.36, dict(pitch=70, hipR=-22, kneeR=8, hipL=46, kneeL=84, armR=10, armL=176, outR=34, outL=4, elbR=80, elbL=0, air=.74, x=-.55, roll=10, head=-30)),
+                   (.56, dict(pitch=82, hipR=-28, kneeR=16, hipL=26, kneeL=70, armR=-34, armL=186, outR=44, outL=2, elbR=50, elbL=0, air=.84, x=-.6, roll=16, head=-30)),
+                   (.76, dict(pitch=92, hipR=-16, kneeR=30, hipL=20, kneeL=64, armR=30, armL=168, outR=40, outL=10, elbR=60, elbL=10, air=.20, x=-.6, roll=8, head=-20)),
+                   (1, dict(STRETCH, pitch=86, armR=146, armL=160, elbR=20, elbL=16, kneeL=74, hipL=34, x=-.6))]),
+ 'smother': keys(12, [(0, dict(hipR=60, kneeR=80, hipL=-20, kneeL=40, lean=40, head=-26, armR=50, armL=50, outR=40, outL=40, elbR=20, elbL=20)),
+                      (.22, dict(pitch=36, hipR=30, kneeR=80, hipL=70, kneeL=104, lean=20, head=-26, armR=110, armL=116, outR=26, outL=26, elbR=8, elbL=8, air=.06, x=-.25)),
+                      (.48, dict(pitch=80, hipR=20, kneeR=60, hipL=60, kneeL=96, lean=6, head=-24, armR=150, armL=130, outR=16, outL=30, elbR=6, elbL=20, x=-.55, roll=14)),
+                      (.72, dict(pitch=86, hipR=40, kneeR=84, hipL=76, kneeL=112, lean=22, head=-4, armR=120, armL=104, outR=0, outL=2, elbR=50, elbL=60, x=-.6, roll=14)),
+                      (1, dict(pitch=86, hipR=56, kneeR=96, hipL=84, kneeL=118, lean=30, head=8, armR=100, armL=92, outR=-6, outL=-6, elbR=84, elbL=90, x=-.6, roll=12))]),
+ 'gkrush': gait(*SPRINT, 26, 46, 30, .06, sway=10, twist=8, head=-22, out=38, pump=10),
  'cheer': [dict(UP, outR=-34 - 12 * S(i / 8), outL=-34 + 12 * S(i / 8), air=.5 * max(0, S(i / 8)), hipR=10 + 26 * max(0, S(i / 8)), kneeR=20 + 55 * max(0, S(i / 8)),
                 hipL=10 - 12 * max(0, S(i / 8)), kneeL=22 + 30 * max(0, S(i / 8)), head=-12, lean=-3) for i in range(8)],
  'knees': keys(6, [(0, dict(hipR=20, kneeR=95, hipL=20, kneeL=95, lean=10, armR=20, armL=20, outR=60, outL=60)),
@@ -451,13 +528,13 @@ A = {
  'photo': [dict(hipR=82, kneeR=92, hipL=2, kneeL=92, lean=10 + i * 2, armR=72, elbR=62, outR=-6, armL=72, elbL=62, outL=-6) for i in range(2)],
  'drum': [dict(armR=(20, 62, 20, 20)[i], armL=(20, 20, 20, 62)[i], elbR=78, elbL=78, outR=4, outL=4, hipR=8, hipL=-6, kneeR=8, kneeL=8, lean=(2, -4, 2, -4)[i]) for i in range(4)],
 }
-A |= {k + 'L': far(A[k]) for k in ('chop', 'stepover', 'feint', 'kick')}
+A |= {k + 'L': far(A[k]) for k in ('chop', 'stepover', 'feint', 'kick', 'curl', 'blast', 'trivela', 'poke', 'pass')}
 VIEWS = {'side': -26, 'front': -78, 'back': 78, 'dfront': -54, 'dback': 34}      # d = diagonal
 TURNS = {'side': -128, 'front': 156, 'back': -156, 'dfront': -160, 'dback': -160}
-MOVES = 'run sprint dribble walk burst drive brake stepover stepoverL feint feintL chop chopL roll dragback pass'
+MOVES = 'hurdle run sprint dribble walk burst drive brake stepover stepoverL feint feintL chop chopL roll dragback pass'
 TOUCH = ' longpass bouncepass dragpass outpass backheel dummy header'
 PLAN = {
- 'small': {'dfront': MOVES + TOUCH, 'dback': MOVES + TOUCH, 'side': MOVES + TOUCH + ' kickL volley scissors dink gkcatch gkscoop gkroll gkthrow gkpunt gkshuffle idle jockey kick slide dive divelow getup cheer knees flip sad ready hold clap point photo drum', 'front': MOVES + ' idle dive divelow getup cheer sad ready clap photo drum', 'back': MOVES + ' idle dive divelow getup photo'},
+ 'small': {'dfront': MOVES + TOUCH, 'dback': MOVES + TOUCH, 'side': MOVES + TOUCH + ' kickL curl curlL blast blastL trivela trivelaL poke pokeL passL trip rise buckle wrongfoot palm smother gkrush volley scissors dink gkcatch gkscoop gkroll gkthrow gkpunt gkshuffle idle jockey kick slide dive divelow getup cheer knees flip sad ready hold clap point photo drum', 'front': MOVES + ' wrongfoot palm smother gkrush idle dive divelow getup cheer sad ready clap photo drum', 'back': MOVES + ' wrongfoot palm smother gkrush idle dive divelow getup photo'},
  'hero': {'side': 'idle walk run sprint burst kick slide dive cheer knees flip sad', 'front': 'idle walk cheer sad clap', 'back': 'idle walk'},
  'card': {'front': 'idle'}, 'coach': {'front': 'idle'},
 }[SET]
@@ -482,8 +559,8 @@ for view, names in PLAN.items():
         if ONLY and name not in ONLY.split(','): continue
         cw = CW if name in WIDE or SET in ('card', 'coach') else int(CW * NARROW / 2) * 2
         poses = A[name][:1] if SET in ('card', 'coach') else A[name]; n = len(poses)
-        far = name in ('dive', 'divelow', 'getup') and view != 'side'
-        strip(poses if far else [dict(p, x=0) for p in poses] if name in ('dive', 'divelow', 'getup') else poses, VIEWS[view], name, 45 if far else 0, cw / PPU)
+        far = name in ('dive', 'divelow', 'getup', 'palm', 'smother') and view != 'side'
+        strip(poses if far else [dict(p, x=0) for p in poses] if name in ('dive', 'divelow', 'getup', 'palm', 'smother') else poses, VIEWS[view], name, 45 if far else 0, cw / PPU)
         r.resolution_x = cw * SS * n; cam.data.ortho_scale = max(cw * n, CH) / PPU
         for tag, light, col in (('id', 'FLAT', 'MATERIAL'), ('sh', 'STUDIO', 'SINGLE')):
             sh.light, sh.color_type = light, col

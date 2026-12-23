@@ -27,13 +27,25 @@ const rnd = seed => () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 // ── ATLASES ───────────────────────────────────────────────────────────────────
 const atlas = {};
 const loadImage = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('missing ' + src)); i.src = src; });
+// One byte per pixel (part * 3 + shade, 0 = empty) instead of a canvas per sheet: phones close pages that hold too much canvas.
+let reader = null;
+function indexed(img) {
+  const w = img.width, h = img.height, out = new Uint8Array(w * h), ROWS = 256;
+  reader ??= mkCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+  reader.canvas.width = w; reader.canvas.height = ROWS;
+  for (let y = 0; y < h; y += ROWS) {
+    const n = Math.min(ROWS, h - y); reader.clearRect(0, 0, w, ROWS); reader.drawImage(img, 0, -y);
+    const q = reader.getImageData(0, 0, w, n).data;
+    for (let k = 0, o = y * w; k < q.length; k += 4, o++) if (q[k + 3]) out[o] = Math.round(q[k] / 12) * 3 + Math.round(q[k + 1] / 80);
+  }
+  return { w, px: out };
+}
 export async function loadArt() {
   await Promise.all(['small', 'hero', 'card', 'coach'].map(async n => {
     const meta = await (await fetch(`./sprites/retro/${n}.json`)).json();
     meta.sheets = await Promise.all(Array.from({ length: { card: HEADS, coach: STAFF }[n] ?? HEADS * 3 }, async (_, h) => {
       const img = await loadImage(`./sprites/retro/${n}-${h}.png`);
-      const g = mkCanvas(img.width, img.height).getContext('2d', { willReadFrequently: true });
-      g.drawImage(img, 0, 0); return g;
+      return indexed(img);
     }));
     atlas[n] = meta;
   }));
@@ -83,15 +95,17 @@ const suit = (shirt, i) => look(0, { skin: ['#7a4a28', '#8f5a34'][i], hairCol: i
 const strips = new Map();
 function strip(set, lk, anim) {
   const key = set + anim + lk.key; let s = strips.get(key);
-  if (s) return s;
-  if (strips.size > 1500) strips.clear();
+  if (s) { strips.delete(key); strips.set(key, s); return s; }           // most recently used go to the back
+  if (strips.size >= 600) for (const k of [...strips.keys()].slice(0, 60)) strips.delete(k);
   const A = atlas[set], [sx, sy, n, w, h, ox, oy] = A.anims[anim], src = A.sheets[set === 'small' || set === 'hero' ? lk.build * HEADS + lk.hair : lk.hair];
   s = mkCanvas(w * n, h); const g = s.getContext('2d');
   const pal = lk.parts.map((c, i) => { const [r, gr, b] = rgb(set !== 'small' && i === 12 ? '#f4f4f0' : c);   // hero slot 12 = eye whites
     return i === lk.parts.length - 1 ? [[r, gr, b], [r, gr, b], [r, gr, b]]
     : [[r * .68, gr * .68, b * .76 + 6], [r, gr, b], [r * 1.16 + 10, gr * 1.16 + 10, b * 1.12 + 8]]; });
-  const d = src.getImageData(sx, sy, w * n, h), q = d.data;
-  for (let k = 0; k < q.length; k += 4) if (q[k + 3]) { const c = pal[Math.round(q[k] / 12) - 1][Math.round(q[k + 1] / 80)]; q[k] = c[0]; q[k + 1] = c[1]; q[k + 2] = c[2]; }
+  const d = g.createImageData(w * n, h), q = d.data;
+  for (let y = 0, k = 0; y < h; y++) for (let o = (sy + y) * src.w + sx, e = o + w * n; o < e; o++, k += 4) {
+    const v = src.px[o]; if (v) { const c = pal[(v / 3 | 0) - 1][v % 3]; q[k] = c[0]; q[k + 1] = c[1]; q[k + 2] = c[2]; q[k + 3] = 255; }
+  }
   g.putImageData(d, 0, 0);
   strips.set(key, s); return Object.assign(s, { n, w, h, ox, oy });
 }

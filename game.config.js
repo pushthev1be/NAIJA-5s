@@ -561,6 +561,7 @@ export const ACTS = {
   gkthrow:    { frames: 36, hit: 20, path: [[0, 10, 22], [0.28, -10, 21], [0.46, -3, 38], [0.56, 11, 31]] },
   gkpunt:     { frames: 40, hit: 23, path: [[0, 10, 22], [0.2, 12, 21], [0.42, 13, 15], [0.58, 13, 4]] },
   getup:      { frames: 26 },
+  shoot:      { frames: 30, hit: 12, slow: 0.85, after: 0.55 },   // every charged shot; technique() in index.html picks the swing
 };
 // Your PASS button: tap = along the ground, tap twice = long ball, hold = bounce pass.
 // First-time finishes. power and pace set the speed, height is where it crosses the line, wild and clean are how far it
@@ -585,14 +586,14 @@ export const PASS_INPUT = {
 };
 
 export const MOVES = {
-  stepover: { frames: 22, path: [[0, 8, 0], [0.62, 8, 0], [0.82, 9, -2], [1, 13, -3]] },        // jog at a defender, then ease off the stick
-  feint:    { frames: 15, path: [[0, 7, 0], [0.4, 7, -1], [0.7, 8, -4], [1, 12, -3]] },         // turn sharply with a defender close
-  roll:     { frames: 16, path: [[0, 7, 6], [0.5, 8, 1], [0.8, 7, -5], [1, 7, -5]] },           // turn sharply when nearly still
-  dragback: { frames: 20, path: [[0, 11, 1], [0.26, 7, 1], [0.46, 1, 3], [0.68, -4, 3], [1, -11, 0]] },   // pull the stick right back
+  stepover: { frames: 26, path: [[0, 8, 0], [0.62, 8, 0], [0.82, 9, -2], [1, 13, -3]] },        // jog at a defender, then ease off the stick
+  feint:    { frames: 20, path: [[0, 7, 0], [0.4, 7, -1], [0.7, 8, -4], [1, 12, -3]] },         // turn sharply with a defender close
+  roll:     { frames: 18, path: [[0, 7, 6], [0.5, 8, 1], [0.8, 7, -5], [1, 7, -5]] },           // turn sharply when nearly still
+  dragback: { frames: 24, path: [[0, 11, 1], [0.26, 7, 1], [0.46, 1, 3], [0.68, -4, 3], [1, -11, 0]] },   // pull the stick right back
   knock:    { frames: 20, path: [[0, 7, 0], [0.35, 17, 0], [0.65, 19, 0], [1, 8, 0]] },         // start a sprint into open grass
-  chop:     { frames: 18, cut: 0.48, path: [[0, 8, 3], [0.40, 10, 3], [0.50, 10, 0], [1, 10, 0]] },      // SQUARE + X, or a cut across a defender
+  chop:     { frames: 27, cut: 0.46, path: [[0, 9, 3], [0.34, 12, 4], [0.46, 11, 2], [1, 11, 0]] },      // SQUARE + X towards the stick, or a cut across a defender
   names: { stepover: 'STEP-OVER!', feint: 'BODY FEINT!', roll: 'BALL ROLL!', dragback: 'DRAG BACK!', chop: 'CHOP!', knock: '' },
-  show: { slow: 0.36, ghostEvery: 7, closeUp: 1.4 }, // SQUARE + X: the match runs this slowly while the skill plays, with ghost images this many frames apart, seen from closeUp x the normal size
+  show: { slow: 0.52, ghostEvery: 7, closeUp: 1.4 }, // SQUARE + X: the match runs this slowly while the skill plays, with ghost images this many frames apart, seen from closeUp x the normal size
   cooldown: 38, stamina: 4,
   skillBonus: 0.18, sweet: [16, 42],   // SQUARE + X with a defender this near: better odds of losing him
   spam: 0.5,                           // odds are cut by this when the last move was only just done
@@ -601,6 +602,7 @@ export const MOVES = {
   beatPerPoint: 0.04,  // per point of SPEED over their TACKLING
   beatFrames: 28,
   surge: 20,           // frames of extra push-off after a move
+  ankles: 0.28,        // of the defenders beaten by the SKILL button, how many end up sitting down
   aiChance: 0.006,      // per frame, for computer players with a defender in front
 };
 
@@ -714,8 +716,13 @@ export const BALANCE = {
     perPace:       0.072,   // taken off per px/frame of pace
     stretch:        0.45,   // taken off at full stretch
     out: [8, 26, 48],       // px off his line: ball close, ball far away, one against one
+    palm:           0.65,   // of the high dives at full stretch, how many are one-handed
+    charge:         0.55,   // chance an average keeper comes right out in a one against one
     smother:          22,   // px: how close an attacker must be for a dive at his feet
   },
+
+  // Start of the second half, px and frames
+  dropBall: { height: 30, wait: 46, wall: 74, mates: 40, fromGoal: 190, fromSide: 40 },
 
   // ── Feint / opponent reaction ─────────────────────────────────────────────
   feint: {
@@ -753,6 +760,7 @@ export const BALANCE = {
   // (tackler TACKLING vs carrier STAMINA) ± tiredness.
   duel: {
     baseChance:          0.45,
+    fall:                0.6,   // of the players robbed, how many go down
     inMove:              0.15,  // harder to rob a player who is mid-move
     perCm:               0.004, // per cm of height over the other player
     airPerCm:            0.3,   // px of extra reach on a high ball per cm above 180
