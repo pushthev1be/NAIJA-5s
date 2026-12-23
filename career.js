@@ -757,10 +757,10 @@ Object.assign(PAGES, {
     if (m.career) t('LEAVING NOW COUNTS AS A 3-0 DEFEAT', 200, 206, C.dim); if (!focus) focus = 'resume'; backTo = null;
   },
   controls() {
-    const touch = hooks.info().touch, more = arg === 'skills', chord = touch ? 'SKILL' : 'PASS + SHOOT'; head(more ? 'PASSES AND SKILLS' : 'CONTROLS');
+    const touch = hooks.info().touch, more = arg === 'skills', chord = touch ? 'A' : 'PASS + SHOOT'; head(more ? 'PASSES AND SKILLS' : 'CONTROLS');
     if (more) {
       box(30, 40, 340, 156);
-      [['SKILL MOVE', touch ? 'TAP SKILL WITH THE BALL' : 'PASS + SHOOT TOGETHER'], ['', 'STICK PICKS CHOP, STEP-OVER OR FEINT'], ['FAKE SHOT', 'HOLD SHOOT, THEN ' + (touch ? 'SKILL' : 'ADD PASS')], ['DUMMY', chord + ' AS A PASS ARRIVES'], ['FIRST TIME', 'PASS OR SHOOT BEFORE IT ARRIVES'], ['', 'HIGH BALL: HEADER, VOLLEY, OVERHEAD'], ['', 'WELL TIMED = CLEAN STRIKE'], ['DINK', 'TAP SHOOT TWICE. KEEPER OFF HIS LINE'], ['PLACED', 'SHORT HOLD CLOSE TO GOAL'], ['CLEVER PASSES', 'PICKED FOR YOU: OUTSIDE FOOT,'], ['', 'BACKHEEL, DRAG AND PASS']]
+      [['SKILL MOVE', touch ? 'TAP A WITH THE BALL' : 'PASS + SHOOT TOGETHER'], ['', 'CHOPS IT WHERE YOU POINT, THEN SHOOT'], ['FAKE SHOT', 'HOLD SHOOT, THEN ' + (touch ? 'A' : 'ADD PASS')], ['DUMMY', chord + ' AS A PASS ARRIVES'], ['FIRST TIME', 'PASS OR SHOOT BEFORE IT ARRIVES'], ['', 'HIGH BALL: HEADER, VOLLEY, OVERHEAD'], ['', 'WELL TIMED = CLEAN STRIKE'], ['DINK', 'TAP SHOOT TWICE. KEEPER OFF HIS LINE'], ['PLACED', 'SHORT HOLD CLOSE TO GOAL'], ['CLEVER PASSES', 'PICKED FOR YOU: OUTSIDE FOOT,'], ['', 'BACKHEEL, DRAG AND PASS']]
         .forEach((r, i) => r.forEach((c, k) => t(c, [44, 146][k], 52 + i * 12.6, k ? C.white : C.dim, 'l')));
       backBtn(); if (!focus) focus = 'back'; return;
     }

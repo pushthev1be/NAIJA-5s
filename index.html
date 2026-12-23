@@ -1265,7 +1265,7 @@ function dink(p,inp){
   p.act.shot=true;
 }
 // ── SQUARE + X ───────────────────────────────────────────────────────────────
-// The chop: a fake shot, then a cut across the body to wherever the stick points. Let go and shoot, and he hits it out of the cut.
+// The chop: a fake shot, then one foot knocks the ball across him to the side the stick points, ready for the other foot. Let go and shoot, and he hits it out of the cut.
 // Works during a shot wind-up too. The other moves come from the stick alone, see readMove. Pressed with a pass on its way to you it is a dummy.
 function skillButton(p,inp,cs,foes){
   if(!cs.chord&&inp.passHeld&&inp.kickHeld){
@@ -1284,8 +1284,8 @@ function skillMove(p,inp,foes){
   const foe=foes.filter(o=>o.role!=='gk'&&dst(o,p)<MOVES.foeRange+14&&dx*(o.x-p.x)+dy*(o.y-p.y)>0).sort((a,b)=>dst(a,p)-dst(b,p))[0];
   const his=foe?dx*(foe.y-p.y)-dy*(foe.x-p.x):0;
   // Way out: where the stick points; else round the side he is not on; else infield
-  const turn=off>0.25?Math.sign(cross):Math.abs(his)>3?-Math.sign(his):Math.sign(dx*(MY-p.y)-dy*(MX-p.x))||1;
-  const name='chop', a=Math.atan2(dy,dx)+turn*1.15, [wx,wy]=want>0.3?[sx,sy]:[Math.cos(a),Math.sin(a)];   // exactly where you point; stick centred: away from the defender
+  const turn=off>0.25&&Math.abs(cross)>0.05?Math.sign(cross):Math.abs(his)>3?-Math.sign(his):Math.sign(dx*(MY-p.y)-dy*(MX-p.x))||1;
+  const name='chop', a=Math.atan2(dy,dx)+turn*(off>0.25?Math.max(off,MOVES.chop.least):MOVES.chop.side), wx=Math.cos(a), wy=Math.sin(a);   // where you point, but never straight on: that would not be a cut
   const again=p.moveCD>MOVES.cooldown*0.25;
   startMove(p,name,dx,dy,wx,wy); Object.assign(p.move,{skill:true,again});
   showCallout(MOVES.names[name],p.x,p.y-46,46);
@@ -1851,6 +1851,7 @@ function startMove(p,name,dx,dy,wx,wy){
   const viewFor=(x,y)=>{const a=Math.atan2(Math.abs(y),Math.abs(x))*180/Math.PI;return a<20?'side':(a<66?'d':'')+(y>0?'front':'back');}, view=viewFor(dx,dy);
   p.move={name,t:0,dx,dy,lx,ly,wx,wy,flip,view,rev:name==='roll'&&wx*lx+wy*ly>0,
     far:(name==='chop'||name==='stepover'||name==='feint')&&wx*lx+wy*ly>0.05,judged:false};   // far: off the other foot, so he always goes away from the leg that sold it
+  p.move.turn=(p.move.far?1:-1)*s; p.move.ang=Math.abs(Math.atan2(dx*wy-dy*wx,dx*wx+dy*wy));   // turn: 1 = to his right, always off the other foot
   p.move.view2=viewFor(wx,wy); p.move.flip2=Math.abs(wx)>0.1?wx<0:flip;
   p.moveCD=MOVES.cooldown; p.lastMove=name; p.planted=false; p.stamina=Math.max(0,p.stamina-MOVES.stamina);
 }
@@ -1894,7 +1895,10 @@ function runMove(p,wx,wy,foes,dt){
       if(p.controlled&&!sat){const old=callouts.findIndex(q=>q.text===MOVES.names[m.name]);if(old>=0)callouts.splice(old,1);showCallout('SENT FOR SHAWARMA!',p.x,p.y-46,54);spawnDust(foe.x,foe.y+6,foe.vx,foe.vy,6);}
     }
   }
-  if(m.name==='chop'&&m.t>0.6)p.chopAt=fxT;
+  if(m.name==='chop'&&m.t>=MOVES.chop.cut){
+    if(!m.hit){m.hit=true;if(m.skill){sndTap();spawnDust(ball.x,ball.y+3,-m.wx*2,-m.wy*2,5);}}
+    p.chopAt=fxT;p.chopTo=m.turn;
+  }
   if(m.t>=1){p.move=null;if(m.name!=='knock')p.surge=MOVES.surge;return false;}
   if(m.name==='knock')return false;
   const quick=agility(p), blend=(vx,vy,k)=>{const b=1-Math.pow(1-k,dt);p.vx+=(vx-p.vx)*b;p.vy+=(vy-p.vy)*b;};
@@ -1913,13 +1917,15 @@ function moveBall(b,p){
   const m=p.move, path=MOVES[m.name].path, i=Math.max(1,path.findIndex(k=>k[0]>=m.t)), A=path[i-1], B=path[i], u=clamp((m.t-A[0])/(B[0]-A[0]),0,1);
   const f=lerp(A[1],B[1],u), l=lerp(A[2],B[2],u)*(m.rev||m.far?-1:1), cut=MOVES[m.name].cut??(m.skill&&m.name!=='dragback'&&m.name!=='roll'?0.7:1), k=clamp((m.t-cut)/(1.001-cut),0,1), e=k*(2-k);
   let bx=lerp(m.dx*f+m.lx*l,m.wx*12,e), by=lerp(m.dy*f+m.ly*l,m.wy*12,e);   // after the cut it runs off the way he is going
-  if(m.name==='chop'&&e>0){   // swept round in front of him, never through him
-    const x0=m.dx*f+m.lx*l, y0=m.dy*f+m.ly*l, a0=Math.atan2(y0,x0), d=Math.atan2(m.wy,m.wx)-a0, a=a0+Math.atan2(Math.sin(d),Math.cos(d))*e, r=lerp(Math.hypot(x0,y0),13,e);
+  if(m.name==='chop'){   // sits by the foot that sells the shot, then that foot knocks it across the front of him and he goes after it
+    const C=MOVES.chop, q=clamp((m.t-C.cut)/C.sweep,0,1), s=q*(2-q), away=Math.atan2(Math.abs(l),f), a=Math.atan2(m.dy,m.dx)+m.turn*lerp(-away,m.ang+(m.wy<-0.3?0.55:0.2),s);   // ends beside the other foot, and clear of his body when he heads up the screen
+    const near=Math.hypot(f,l), r=q<1?lerp(near,C.reach,s):lerp(C.reach,14,clamp((m.t-C.cut-C.sweep)/(1-C.cut-C.sweep),0,1)**1.5);
     bx=Math.cos(a)*r; by=Math.sin(a)*r;
   }
   const x=p.x+bx, y=p.y+3+by*0.75;
   b.spin+=(x-b.x)*0.25; b.x=clamp(x,PX+BRAD,PX+PW-BRAD); b.y=clamp(y,PY+BRAD,PY+PH-BRAD);
   b.z=0; b.vx=b.vy=b.vz=0; b.carrier=p; b.lastX=p.x; b.lastY=p.y; b.stride=0;
+  p.moveOff=[b.x-p.x,b.y-p.y,fxT];
 }
 
 // ── AI UPDATE ─────────────────────────────────────────────────────────────────
@@ -2476,7 +2482,7 @@ function updateControlled(p,inp,dt,cs=ctrl1){
       }
     } else if(cs.kickCharge<SHOT_INPUT.tap&&!cs.tapOver){
       cs.kickState='tapped';cs.tapT=0;
-    } else if(p.move?.skill&&p.move.t<0.62){   // let go in the middle of a chop: he finishes the cut, then hits it
+    } else if(p.move?.skill&&p.move.t<0.8){   // let go in the middle of a chop: he finishes the cut, then hits it
     } else {
       // Release — fire!
       const power=cs.kickCharge; p._aimY=cs.aimY; p.placed=false; cs.kickState='idle';cs.kickCharge=0;
@@ -2594,6 +2600,8 @@ function dribble(b,p,dt){
   b.y=clamp(p.y+2+(moving?dy/travel*reach:0),PY+BRAD,PY+PH-BRAD);
   b.z=hop*(1.2+3.2*speed)*lift;
   b.spin+=p.dir*travel*0.25;
+  const off=p.moveOff, k=off?(fxT-off[2])/10:1;   // out of a move it rolls back to his feet, no jump
+  if(k<1){b.x=clamp(lerp(p.x+off[0],b.x,k),PX+BRAD,PX+PW-BRAD);b.y=clamp(lerp(p.y+off[1],b.y,k),PY+BRAD,PY+PH-BRAD);}
   b.vx=b.vy=b.vz=0;
 }
 
@@ -2616,10 +2624,10 @@ const inDrive=(p,power)=>{const[a,b]=driveZone(p);return power>=a&&power<=b;};
 // ball back across him, the outside bends it the other way. Running on to it keeps it down and quick, falling away lifts it.
 function technique(p,power,ay=0){
   const side=p.team==='home'?1:-1, goalX=side>0?PX+PW:PX, on=p.vx*side, across=p.vy, foes=p.team==='home'?away:home;
-  const near=Math.abs(across)>0.4?across>0:(p._aimY??0)<=8, natural=near?-1:1, crowded=power<0.5&&foes.some(o=>o.role!=='gk'&&dst(o,p)<30);
-  const out=power>=0.5&&Math.abs(across)>0.5&&Math.abs(ay)>0.45&&Math.sign(ay)===-Math.sign(across)*1&&on>0.4;
+  const cut=fxT-(p.chopAt??-99)<45;   // chopped to his right with the left: hit it with the right, and the other way round
+  const near=cut?(p.chopTo>0)===(side>0):Math.abs(across)>0.4?across>0:(p._aimY??0)<=8, natural=near?-1:1, crowded=power<0.5&&foes.some(o=>o.role!=='gk'&&dst(o,p)<30);
+  const out=!cut&&power>=0.5&&Math.abs(across)>0.5&&Math.abs(ay)>0.45&&Math.sign(ay)===-Math.sign(across)*1&&on>0.4;
   const anim=power>0.95||inDrive(p,power)?'blast':power>=0.5?(out?'trivela':'curl'):crowded?'poke':power<SHOT_INPUT.placed&&Math.hypot(goalX-p.x,MY-p.y)<SHOT_INPUT.placedRange?'pass':'kick';
-  const cut=fxT-(p.chopAt??-99)<45;
   return{anim:anim+(near?'':'L'),name:anim,left:near===(side<0),cut,bend:anim==='curl'?natural:anim==='trivela'?-natural*0.85:0,
     rise:on<-0.1?1.35:on>1.2?0.8:1, pace:(on>1.2?1.05:on<-0.1?0.9:1)*(anim==='poke'?1.08:1), err:(on<-0.1?1.35:1)*(cut?0.75:1)};
 }

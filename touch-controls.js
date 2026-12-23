@@ -66,7 +66,7 @@ const CSS = `
 #tc-pad #tc-square,#tc-pad #tc-circle{left:calc(var(--b)*-1.35);top:calc(var(--b)*0.2)}
 #tc.editing #tc-circle{display:none !important}
 #tc-pad #tc-skill{left:calc(var(--b)*-0.62);top:calc(var(--b)*-0.98)}
-#tc-skill{width:calc(var(--b)*.8);height:calc(var(--b)*.8);font-size:7px;color:#fde047}
+#tc-skill{width:calc(var(--b)*.8);height:calc(var(--b)*.8);font-size:calc(var(--b)*.3);color:#fde047}
 #tc-cross{width:calc(var(--b)*1.15);height:calc(var(--b)*1.15)}
 #tc-circle svg{stroke:#ff5f6f}
 #tc-cross svg{stroke:#7fa9ff}
@@ -124,7 +124,7 @@ const BUTTONS = [
   { id: 'square', glyph: 'square', face: true,
     code: { mine: 'KeyE', loose: 'Tab', theirs: 'Tab' },
     cap:  { mine: 'PASS', loose: 'SWITCH', theirs: 'SWITCH' } },
-  { id: 'skill', label: 'SKILL', face: true, code: { mine: 'KeyE+Space' }, cap: {} },   // SQUARE + X in one thumb press
+  { id: 'skill', label: 'A', face: true, code: { mine: 'KeyE+Space' }, cap: { mine: 'SKILL' } },   // SQUARE + X in one thumb press
   { id: 'circle', glyph: 'circle', face: true, code: { menu: 'Escape' }, cap: { menu: 'BACK' } },
   { id: 'options', label: 'OPTIONS', pill: true,
     code: { mine: 'Escape', loose: 'Escape', theirs: 'Escape', paused: 'Escape' },

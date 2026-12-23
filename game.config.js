@@ -591,7 +591,9 @@ export const MOVES = {
   roll:     { frames: 18, path: [[0, 7, 6], [0.5, 8, 1], [0.8, 7, -5], [1, 7, -5]] },           // turn sharply when nearly still
   dragback: { frames: 24, path: [[0, 11, 1], [0.26, 7, 1], [0.46, 1, 3], [0.68, -4, 3], [1, -11, 0]] },   // pull the stick right back
   knock:    { frames: 20, path: [[0, 7, 0], [0.35, 17, 0], [0.65, 19, 0], [1, 8, 0]] },         // start a sprint into open grass
-  chop:     { frames: 27, cut: 0.46, path: [[0, 9, 3], [0.34, 12, 4], [0.46, 11, 2], [1, 11, 0]] },      // SQUARE + X towards the stick, or a cut across a defender
+  // SQUARE + X (A on phones) towards the stick, or a cut across a defender. The foot meets the ball at `cut` and knocks it `reach` px
+  // across him over `sweep` of the move. least, side: smallest turn, and the turn when the stick is straight on (radians).
+  chop:     { frames: 27, cut: 0.46, sweep: 0.2, reach: 27, least: 0.95, side: 1.25, path: [[0, 10, 5], [0.34, 14, 8], [0.46, 13, 7], [1, 13, 7]] },
   names: { stepover: 'STEP-OVER!', feint: 'BODY FEINT!', roll: 'BALL ROLL!', dragback: 'DRAG BACK!', chop: 'CHOP!', knock: '' },
   show: { slow: 0.52, ghostEvery: 7, closeUp: 1.4 }, // SQUARE + X: the match runs this slowly while the skill plays, with ghost images this many frames apart, seen from closeUp x the normal size
   cooldown: 38, stamina: 4,
