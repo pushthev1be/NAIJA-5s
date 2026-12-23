@@ -601,7 +601,7 @@ export const MOVES = {
   beatPerPoint: 0.04,  // per point of SPEED over their TACKLING
   beatFrames: 28,
   surge: 20,           // frames of extra push-off after a move
-  aiChance: 0.02,      // per frame, for computer players with a defender in front
+  aiChance: 0.006,      // per frame, for computer players with a defender in front
 };
 
 export const BALANCE = {
@@ -795,9 +795,24 @@ export const BALANCE = {
     boxShootChance:  0.09,    // per-frame chance to shoot once in shooting position
     laneCheckDist:     70,    // px — defender in front within this distance = blocked lane
     blockedLaneMult: 0.25,    // shot chance multiplier when the lane is blocked
+    sprintFrom:      1.15,    // only bursts at least this quick use up stamina
     maxChaseSpeed:   1.95,    // AI never outruns a sprinting human (MOVEMENT.sprint)
     starStrikerPowerShotChance: 0.06,  // per-frame, 3★ strikers in a hot zone
     fireballChance:   0.5,    // chance a 3★ power shot becomes a keeper-beating fireball
+    // How your own team moves when you have the ball.
+    mates: {
+      on: true,
+      look: [8, 18], rest: 70,           // frames between looking for a run; rest after one (less for big egos)
+      ahead: [60, 100, 140, 180, 220], across: [-90, -45, 0, 45, 90],   // px: gaps a runner considers
+      minRun: 80, longest: 130,          // how good a gap must be to go; longest run in frames
+      reach: 350, fromGoal: 42, thirdFrom: 90, midFrom: 40,   // px: furthest from the ball; stops short of the goal line; how far past halfway the ball must be for a third runner, and for a midfielder to go
+      backsShow: true, tire: 0.35,       // full-backs offer a short pass too; what their sprints cost next to a defender pressing
+      recover: 150,                      // frames after losing the ball in which they sprint back
+      burst: 1.35,                       // never quicker than maxChaseSpeed
+      forward: 0.6, behind: 60, shoulder: 300, roam: [[80, 0], [50, 60], [50, -60], [0, 75], [0, -75]],   // how much they prefer to be ahead of you; bonus for going past the last defender; how far ahead the striker waits; how far (px) the others look for a pocket
+      giveAndGo: [6, 90],                // frames after a pass in which the passer runs on
+      short: [78, 112],                  // px: how close the two nearest men offer themselves
+    },
     // How the computer team you play against carries itself. No extra speed or skill, only braver choices.
     attitude: {
       bold: 1,                          // 0 switches the pride off
@@ -814,8 +829,9 @@ export const BALANCE = {
   // Sprinting/chasing and tackling drain it; easing off recovers it.
   stamina: {
     max:                100,
-    regenPerFrame:      0.10,   // per dt=1 frame while not sprinting (~6/s)
+    regenPerFrame:      0.13,   // per dt=1 frame while not sprinting (~8/s)
     sprintDrain:        0.25,   // per frame while sprinting (~18/s → ~5s of full sprint)
+    jogDrain:           0.055,   // per frame while an AI player jogs a long way (less with good stamina)
     chaseDrain:         0.18,   // per frame while an AI player runs above walking pace
     goalRest:            25,    // stamina everyone gets back after a goal
     tackleCost:          10,    // each tackle attempt
