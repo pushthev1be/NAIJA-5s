@@ -124,7 +124,7 @@ const BUTTONS = [
   { id: 'square', glyph: 'square', face: true,
     code: { mine: 'KeyE', loose: 'Tab', theirs: 'Tab' },
     cap:  { mine: 'PASS', loose: 'SWITCH', theirs: 'SWITCH' } },
-  { id: 'skill', label: 'A', face: true, code: { mine: 'KeyE+Space' }, cap: { mine: 'SKILL' } },   // SQUARE + X in one thumb press
+  { id: 'skill', label: 'A', face: true, code: { mine: 'KeyQ' }, cap: { mine: 'SKILL' } },   // Q on a keyboard, SQUARE + X on a gamepad
   { id: 'circle', glyph: 'circle', face: true, code: { menu: 'Escape' }, cap: { menu: 'BACK' } },
   { id: 'options', label: 'OPTIONS', pill: true,
     code: { mine: 'Escape', loose: 'Escape', theirs: 'Escape', paused: 'Escape' },

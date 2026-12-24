@@ -70,6 +70,7 @@ export function physique(p) {
   const h = hash('body' + String(p.name).toUpperCase()), [a, b] = FRAME[p.natural ?? p.role] ?? [3, 8], k = h % 10, build = k < a ? 0 : k < b ? 1 : 2;
   return { build, cm: [167, 176, 187][build] + (h >>> 5) % 9 };
 }
+const grassy = c => { const [r, g, b] = rgb(c); return g > r * 1.25 && g > b * 1.15; };   // green socks vanish into the pitch
 const lookCache = new Map();
 export function playerLook(p, col) {
   const id = [p.name, p.team, p.face ?? p.role, p.natural, col.shirt, col.gkShirt, col.shorts, col.skin].join();
@@ -77,8 +78,8 @@ export function playerLook(p, col) {
     const h = hash(String(p.name).toUpperCase() + (p.face ?? p.role)), gk = p.role === 'gk', shirt = gk ? col.gkShirt ?? col.shirt : col.shirt;
     const trim = Math.abs(lum(col.shorts) - lum(shirt)) > .22 ? col.shorts : lum(shirt) > .5 ? '#1c1917' : '#f4f1e4';
     const hairCol = HAIR[(h >>> 6) % 12], black = '#17110f';
-    lookCache.set(id, look(h % HEADS, { build: physique(p).build, skin: scale(col.skin, SKIN[(h >>> 3) % 6]), hairCol, beard: (h >>> 12) % 5 < 2 ? black : null, band: [null, null, trim, '#f4f1e4', shirt, black][(h >>> 15) % 6], shirt, trim, shorts: gk ? '#20232f' : col.shorts, sock: shirt,
-      hand: gk ? col.gloves ?? '#ffffff' : null, arm: gk ? shirt : null, boot: ['#20232f', '#20232f', '#e8e8e8', '#ff5a36'][(h >>> 9) % 4] }));
+    lookCache.set(id, look(h % HEADS, { build: physique(p).build, skin: scale(col.skin, SKIN[(h >>> 3) % 6]), hairCol, beard: (h >>> 12) % 5 < 2 ? black : null, band: [null, null, trim, '#f4f1e4', shirt, black][(h >>> 15) % 6], shirt, trim, shorts: gk ? '#20232f' : col.shorts, sock: grassy(shirt) ? '#f4f1e4' : shirt,
+      hand: gk ? col.gloves ?? '#ffffff' : null, arm: gk ? shirt : null, boot: ['#ffffff', '#ffd23e', '#ff5a36', '#3fe0ff'][(h >>> 9) % 4] }));
   }
   return lookCache.get(id);
 }
@@ -171,11 +172,14 @@ export function star(g, x, y, col = '#fde047') {
 // ── BALL ──────────────────────────────────────────────────────────────────────
 const BALLS = [['.www.', 'wwkww', 'wkkkw', 'wwkww', '.sss.'], ['.wkw.', 'wwwww', 'kwwwk', 'wwwww', '.sks.'], ['.wwk.', 'kwwww', 'wwkww', 'wwwwk', '.kss.'], ['.kww.', 'wwwwk', 'wwkww', 'kwwww', '.ssk.']];
 const BC = { w: '#ffffff', k: '#252a3a', s: '#c3cbdc' };
-export function drawBall(g, x, y, z, spin, fire) {
+const SIDEWAYS = BALLS.map(b => b.map((_, j) => b.map(r => r[j]).join('')));
+/** side: spinning round like a top (a curler). squash: 0..0.45, flat against the turf. */
+export function drawBall(g, x, y, z, spin, fire, side, squash = 0) {
   x = Math.round(x); y = Math.round(y); const by = Math.round(y - z);
   ellipse(g, x, y + 1, z > 14 ? 2 : 3, 1, 'rgba(0,0,0,.35)');
+  if (squash > .16 && z < 5) { ellipse(g, x, by - 1, 5, 2, INK); g.fillStyle = BC.w; g.fillRect(x - 4, by - 2, 8, 2); g.fillRect(x - 3, by - 3, 6, 1); g.fillStyle = BC.k; g.fillRect(x - 1, by - 2, 2, 1); g.fillStyle = BC.s; g.fillRect(x - 3, by, 6, 1); return; }
   ellipse(g, x, by - 2, 4, 3, INK); g.fillRect(x - 3, by - 5, 6, 7);
-  BALLS[((Math.floor(spin * 1.3) % 4) + 4) % 4].forEach((r, j) => [...r].forEach((c, i) => { if (c !== '.') { g.fillStyle = fire ? { w: '#ffe27a', k: '#e8481f', s: '#ff9a2e' }[c] : BC[c]; g.fillRect(x - 3 + i + (i > 2 ? 1 : 0), by - 4 + j, i === 2 ? 2 : 1, 1); } }));
+  (side ? SIDEWAYS : BALLS)[((Math.floor(spin * 1.3) % 4) + 4) % 4].forEach((r, j) => [...r].forEach((c, i) => { if (c !== '.') { g.fillStyle = fire ? { w: '#ffe27a', k: '#e8481f', s: '#ff9a2e' }[c] : BC[c]; g.fillRect(x - 3 + i + (i > 2 ? 1 : 0), by - 4 + j, i === 2 ? 2 : 1, 1); } }));
 }
 
 // ── PITCH + STADIUM SHELL (static, painted once) ──────────────────────────────

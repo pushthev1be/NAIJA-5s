@@ -752,15 +752,15 @@ Object.assign(PAGES, {
   },
   pause() {
     const m = hooks.info(); head('PAUSED'); R(0, 40, W, 30, C.edge); RETRO.text(g, `${m.home} ${m.score[0]}-${m.score[1]} ${m.away}`, 200, 51, '#fffdf2');
-    btn('resume', 120, 78, 160, 26, 'RESUME', () => hooks.resume(), true); btn('view', 120, 109, 160, 26, 'CAMERA: ' + m.view, () => hooks.view()); btn('keys', 120, 140, 160, 26, 'CONTROLS', () => go('controls'));
-    btn('quit', 120, 171, 160, 26, sure === 'quit' ? (m.career ? 'SURE? YOU LOSE 3-0' : 'SURE?') : m.career ? 'FORFEIT MATCH' : 'QUIT TO MENU', () => { if (sure !== 'quit') sure = 'quit'; else { sure = ''; hooks.quit(); } });
-    if (m.career) t('LEAVING NOW COUNTS AS A 3-0 DEFEAT', 200, 206, C.dim); if (!focus) focus = 'resume'; backTo = null;
+    btn('resume', 120, 76, 160, 24, 'RESUME', () => hooks.resume(), true); btn('view', 120, 102, 160, 24, 'CAMERA: ' + m.view, () => hooks.view()); btn('replays', 120, 128, 160, 24, 'GOAL REPLAYS: ' + (m.replays ? 'ON' : 'OFF'), () => hooks.replays()); btn('keys', 120, 154, 160, 24, 'CONTROLS', () => go('controls'));
+    btn('quit', 120, 180, 160, 24, sure === 'quit' ? (m.career ? 'SURE? YOU LOSE 3-0' : 'SURE?') : m.career ? 'FORFEIT MATCH' : 'QUIT TO MENU', () => { if (sure !== 'quit') sure = 'quit'; else { sure = ''; hooks.quit(); } });
+    if (m.career) t('LEAVING NOW COUNTS AS A 3-0 DEFEAT', 200, 210, C.dim); if (!focus) focus = 'resume'; backTo = null;
   },
   controls() {
     const touch = hooks.info().touch, more = arg === 'skills', chord = touch ? 'A' : 'PASS + SHOOT'; head(more ? 'PASSES AND SKILLS' : 'CONTROLS');
     if (more) {
       box(30, 40, 340, 156);
-      [['SKILL MOVE', touch ? 'TAP A WITH THE BALL' : 'PASS + SHOOT TOGETHER'], ['', 'CHOPS IT WHERE YOU POINT, THEN SHOOT'], ['FAKE SHOT', 'HOLD SHOOT, THEN ' + (touch ? 'A' : 'ADD PASS')], ['DUMMY', chord + ' AS A PASS ARRIVES'], ['FIRST TIME', 'PASS OR SHOOT BEFORE IT ARRIVES'], ['', 'HIGH BALL: HEADER, VOLLEY, OVERHEAD'], ['', 'WELL TIMED = CLEAN STRIKE'], ['DINK', 'TAP SHOOT TWICE. KEEPER OFF HIS LINE'], ['PLACED', 'SHORT HOLD CLOSE TO GOAL'], ['CLEVER PASSES', 'PICKED FOR YOU: OUTSIDE FOOT,'], ['', 'BACKHEEL, DRAG AND PASS']]
+      [['SKILL MOVE', touch ? 'TAP A WITH THE BALL' : 'Q KEY, OR PASS + SHOOT TOGETHER'], ['', 'CHOPS IT WHERE YOU POINT, THEN SHOOT'], ['FAKE SHOT', 'HOLD SHOOT, THEN ' + (touch ? 'A' : 'ADD PASS')], ['DUMMY', chord + ' AS A PASS ARRIVES'], ['FIRST TIME', 'PASS OR SHOOT BEFORE IT ARRIVES'], ['', 'HIGH BALL: HEADER, VOLLEY, OVERHEAD'], ['', 'WELL TIMED = CLEAN STRIKE'], ['DINK', 'TAP SHOOT TWICE. KEEPER OFF HIS LINE'], ['PLACED', 'SHORT HOLD CLOSE TO GOAL'], ['CLEVER PASSES', 'PICKED FOR YOU: OUTSIDE FOOT,'], ['', 'BACKHEEL, DRAG AND PASS']]
         .forEach((r, i) => r.forEach((c, k) => t(c, [44, 146][k], 52 + i * 12.6, k ? C.white : C.dim, 'l')));
       backBtn(); if (!focus) focus = 'back'; return;
     }

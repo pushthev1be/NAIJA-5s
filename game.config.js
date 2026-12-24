@@ -561,7 +561,33 @@ export const ACTS = {
   gkthrow:    { frames: 36, hit: 20, path: [[0, 10, 22], [0.28, -10, 21], [0.46, -3, 38], [0.56, 11, 31]] },
   gkpunt:     { frames: 40, hit: 23, path: [[0, 10, 22], [0.2, 12, 21], [0.42, 13, 15], [0.58, 13, 4]] },
   getup:      { frames: 26 },
-  shoot:      { frames: 30, hit: 12, slow: 0.85, after: 0.55 },   // every charged shot; technique() in index.html picks the swing
+  shoot:      { frames: 30, hit: 12, slow: 0.85, after: 0.6 },   // every charged shot. Its real times come from SHOTS
+};
+// A shot is a way in (wind), then the swing, then the follow-through. technique() in index.html picks the strike, windFor() the way in.
+// frames: how long the way in takes. into: where in the strike's own pictures it hands over (leg right back). contact: where boot meets ball.
+export const SHOTS = {
+  wind: {
+    own:    { frames: 6, into: 0.20 },
+    stride: { frames: 7, into: 0.22 },   // running on to it: a long last step
+    loop:   { frames: 7, into: 0.22 },   // curlers: round the side of the ball
+    skip:   { frames: 8, into: 0.22 },   // from a standstill: up on his toes, then in
+    snap:   { frames: 4, into: 0.29 },   // a man on him, or straight out of a chop: hardly any backlift
+  },
+  watch: 30,             // frames he stays facing his shot afterwards, unless he is sent the other way
+  swing: 4, contact: 0.42, placedContact: 0.52,
+  follow: { kick: 26, placed: 21, poke: 21, curl: 28, trivela: 27, blast: 30, knuckle: 23, dip: 29, skim: 27 },
+  carry: { from: 0.79, pace: 0.8 },   // his kicking foot has landed in front of him: how fast his weight rolls over it
+  // px in front of him: as he starts, and where his boot meets it in each strike (measured: footballer.py --track curl,R)
+  ballAt: { start: 11, kick: 4, placed: 2, poke: 9, curl: 3, trivela: 6, blast: 4, knuckle: 6, dip: 4, skim: 2 },
+  ballAtFar: { kick: 7, placed: 0, poke: 9, curl: 8, trivela: 4, blast: 6, knuckle: 7, dip: 7, skim: 4 },   // the same off the foot further from us
+  nearPost: { angle: 0.42, wide: 45 },   // from this tight an angle (radians), aimed at the near post: no bend, square up and drive it
+  // How the ball flies. dip: extra pull down from topspin. wobble: px either side of its line, and how often. land: where a
+  // skidding shot hits the turf on its way to goal, and how high it is by the line.
+  dip: { pull: 0.085, height: [14, 34] },
+  knuckle: { wobble: 7, period: 19 },
+  skim: { land: 0.55, height: [9, 24] },
+  curl: 1.3,             // how much more an inside-foot shot bends than a plain one
+  beats: { knuckle: 0.06, skim: 0.10 },   // extra chance of beating the keeper
 };
 // Your PASS button: tap = along the ground, tap twice = long ball, hold = bounce pass.
 // First-time finishes. power and pace set the speed, height is where it crosses the line, wild and clean are how far it
@@ -578,11 +604,19 @@ export const SHOT_INPUT = {
   sweet: [8, 28],    // press this many frames before meeting the ball for a clean strike
   late: 34,          // and this much earlier than that it is a scuff
   placed: 0.42,      // soft shots inside placedRange are side-footed into the corner
-  placedRange: 170,
+  placedRange: 130,
 };
 export const PASS_INPUT = {
   hold: 14,          // frames held before a pass becomes a bounce pass
   late: 20,          // a second tap still counts this many frames after the first
+};
+
+// Goal replays (frames of match time, 60 a second)
+export const REPLAY = {
+  keep: 340, before: 120, after: 50,       // how much is taped, and how much is shown before the strike and after the goal
+  slow: 0.4, trick: 0.6, near: 140, far: 215,   // speed round the strike and during a skill; art pixels of height in view: on the player, then on the goal
+  skillWithin: 200, skills: /^(chop|stepover|feint|roll|dragback)/,   // a skill by the scorer this soon before the strike is shown too
+  wipe: 14,
 };
 
 export const MOVES = {
@@ -591,11 +625,15 @@ export const MOVES = {
   roll:     { frames: 18, path: [[0, 7, 6], [0.5, 8, 1], [0.8, 7, -5], [1, 7, -5]] },           // turn sharply when nearly still
   dragback: { frames: 24, path: [[0, 11, 1], [0.26, 7, 1], [0.46, 1, 3], [0.68, -4, 3], [1, -11, 0]] },   // pull the stick right back
   knock:    { frames: 20, path: [[0, 7, 0], [0.35, 17, 0], [0.65, 19, 0], [1, 8, 0]] },         // start a sprint into open grass
-  // SQUARE + X (A on phones) towards the stick, or a cut across a defender. The foot meets the ball at `cut` and knocks it `reach` px
-  // across him over `sweep` of the move. least, side: smallest turn, and the turn when the stick is straight on (radians).
-  chop:     { frames: 27, cut: 0.46, sweep: 0.2, reach: 27, least: 0.95, side: 1.25, path: [[0, 10, 5], [0.34, 14, 8], [0.46, 13, 7], [1, 13, 7]] },
+  // SQUARE + X, Q or A on phones: towards the stick, or a cut across a defender. He shapes to shoot, then the foot meets the ball at `cut`.
+  // kick: how hard it is cut (px a frame), drag: how fast the grass slows it. His body comes round during `turn`.
+  // least, most, side: smallest and largest turn, and the turn when the stick is straight on (radians).
+  // foot: where the drawn foot is at `cut`, px right of and above the ground point (footballer.py --track chop,R and chopL,L, picture 9)
+  chop:     { frames: 34, cut: 0.44, kick: 3.1, drag: 0.1, turn: [0.54, 0.9], least: 1, most: 1.5, side: 1.3, path: [[0, 9, 1], [1, 9, 3]],
+    foot: { R: { side: [7.2, -0.6], front: [-1.4, -1.6], back: [5.5, 4.9], dfront: [2.9, -1.5], dback: [10, 2.8] },
+            L: { side: [10.3, 1.5], front: [5.5, -1.1], back: [-1.4, 5.4], dfront: [8.6, -0.1], dback: [6.1, 4.8] } } },
   names: { stepover: 'STEP-OVER!', feint: 'BODY FEINT!', roll: 'BALL ROLL!', dragback: 'DRAG BACK!', chop: 'CHOP!', knock: '' },
-  show: { slow: 0.52, ghostEvery: 7, closeUp: 1.4 }, // SQUARE + X: the match runs this slowly while the skill plays, with ghost images this many frames apart, seen from closeUp x the normal size
+  show: { slow: 0.62, closeUp: 1.4 }, // SQUARE + X: the match runs this slowly while the skill plays, seen from closeUp x the normal size
   cooldown: 38, stamina: 4,
   skillBonus: 0.18, sweet: [16, 42],   // SQUARE + X with a defender this near: better odds of losing him
   spam: 0.5,                           // odds are cut by this when the last move was only just done
@@ -605,7 +643,9 @@ export const MOVES = {
   beatFrames: 28,
   surge: 20,           // frames of extra push-off after a move
   ankles: 0.28,        // of the defenders beaten by the SKILL button, how many end up sitting down
-  aiChance: 0.006,      // per frame, for computer players with a defender in front
+  // Computer players size a defender up once, as he comes within `near` px, and either take him on or not.
+  // chance: how often, at level confidence. ego: extra per point of it. shot: extra within `range` px of goal. again: frames before the same man is sized up again.
+  bots: { near: 46, chance: 0.36, ego: 0.14, shot: 0.22, range: 230, again: 100, deep: 0.3, follow: 46, shoot: 7 },   // deep: share of that for defenders. follow, shoot: for this many frames after a chop he is this much keener to hit it
 };
 
 export const BALANCE = {

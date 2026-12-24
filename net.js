@@ -57,6 +57,12 @@ export function rattle(side, y, z, force) {
   for (const k of net.knots) if (!k.tied) k.vd += force * Math.exp(-Math.hypot(k.y - y, k.z - z, k.d) / 16);
 }
 
+/** The shape of both nets, for a replay: null when hanging still. */
+export const netShape = () => [-1, 1].map(s => nets[s].awake ? Float32Array.from(nets[s].knots.flatMap(k => [k.ud, k.uy, k.uz])) : null);
+export function poseNets(shape) {
+  [-1, 1].forEach((s, n) => { const net = nets[s], u = shape[n]; net.touch = null; net.awake = u ? 1 : 0; net.knots.forEach((k, i) => { k.ud = u ? u[i * 3] : 0; k.uy = u ? u[i * 3 + 1] : 0; k.uz = u ? u[i * 3 + 2] : 0; k.vd = k.vy = k.vz = 0; }); });
+}
+
 /** Moves the nets on. `gust` is a sideways push in windy weather. */
 export function tickNets(dt, gust = 0, time = 0) {
   for (const net of Object.values(nets)) {

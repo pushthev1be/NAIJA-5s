@@ -9,7 +9,7 @@ from PIL import Image
 HERE = os.path.dirname(os.path.abspath(__file__)); OUT = os.environ.get('SPRITE_OUT') or os.path.join(HERE, '..', '..', 'public', 'sprites', 'retro')
 os.makedirs(OUT, exist_ok=True)
 OUTLINE = 17
-WIDE, NARROW = ('dive', 'divelow', 'getup', 'slide', 'flip', 'knees', 'scissors', 'trip', 'rise', 'buckle', 'wrongfoot', 'palm', 'smother', 'hurdle', 'blast', 'blastL', 'curl', 'curlL', 'trivela', 'trivelaL', 'chop', 'chopL'), .6
+WIDE, NARROW = ('dive', 'divelow', 'getup', 'slide', 'flip', 'knees', 'scissors', 'trip', 'rise', 'buckle', 'wrongfoot', 'palm', 'smother', 'hurdle', 'blast', 'blastL', 'curl', 'curlL', 'trivela', 'trivelaL', 'placed', 'placedL', 'poke', 'pokeL', 'knuckle', 'knuckleL', 'dip', 'dipL', 'skim', 'skimL', 'stride', 'strideL', 'skip', 'skipL', 'loop', 'loopL', 'snap', 'snapL', 'kick', 'kickL', 'chop', 'chopL'), .6
 CELL = {'small': (104, 88, 66), 'hero': (200, 176, 142), 'card': (88, 88, 120), 'coach': (88, 88, 120)}    # w, h, feet; keep in step with footballer.py
 L = (40, 145, 250)
 LUT = np.digitize(np.arange(256), [92, 197]).astype(np.uint8)          # channel value -> nearest of the three levels

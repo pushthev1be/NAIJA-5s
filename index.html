@@ -21,10 +21,11 @@ html,body{width:100%;height:100%;background:#050A05;overflow:hidden;display:flex
 <body>
 <canvas id="g"></canvas>
 <script type="module">
-import { CANVAS, PITCH, PHYSICS, RULES, MOVEMENT, POWER, SKILLS, TEAMS, ALL_TEAMS, UI, BALANCE, MOVES, ACTS, PASS_INPUT, FINISH, SHOT_INPUT, NET, SHOT_HEIGHT } from './game.config.js';
+import { CANVAS, PITCH, PHYSICS, RULES, MOVEMENT, POWER, SKILLS, TEAMS, ALL_TEAMS, UI, BALANCE, MOVES, REPLAY, ACTS, PASS_INPUT, FINISH, SHOT_INPUT, SHOTS, NET, SHOT_HEIGHT } from './game.config.js';
 import * as RETRO from './retro.js';
 import { drawGoal, tickNets, catchBall, releaseBall, rattle, resetNets } from './net.js';
 import * as CAREER from './career.js';
+import * as TAPE from './replay.js';
 import { initDevPanel, logCpuMatch } from './dev-panel.js';
 import { setViewLabel, initTouchControls, setTouchMode, stick, isTouchDevice, canFullscreen, toggleFullscreen, onHomeScreen } from './touch-controls.js';
 import { LINES, COMMENTATORS } from './commentary.js';
@@ -137,7 +138,7 @@ function readInput(){
   const tacBtn=!!(K.KeyC||K.ControlLeft);
   const swBtn=!!K.Tab;
   const pasKb=!!K.KeyE;
-  const passTap=taps.has('KeyE');
+  const passTap=taps.has('KeyE'), skill=!!K.KeyQ||presses.has('KeyQ');
   taps.clear();
   const keyboardMove=!!(dx||dy);
   if(!keyboardMove&&stick.active){dx=stick.dx;dy=stick.dy;aimDx=dx;aimDy=dy;sprint||=stick.sprint;}
@@ -178,7 +179,7 @@ function readInput(){
   const pausePressed=pauseRaw&&!_prevPauseBtn; _prevPauseBtn=pauseRaw;
   const quitRaw=!!(K.Backspace||(g?.buttons[8]?.pressed));
   const quitPressed=quitRaw&&!_prevQuitBtn; _prevQuitBtn=quitRaw;
-  return{freeAim,dx,dy,sprint,kickHeld,tacklePressed,swPressed,passPressed,passHeld,aimDx,aimDy,aimActive,pausePressed,quitPressed};
+  return{freeAim,dx,dy,sprint,kickHeld,tacklePressed,swPressed,passPressed,passHeld,skill,aimDx,aimDy,aimActive,pausePressed,quitPressed};
 }
 
 // ── VIBRATION ─────────────────────────────────────────────────────────────────
@@ -421,12 +422,17 @@ function drawCallouts(){
 // ── PLAYERS (sprites come from art/blender, see retro.js) ─────────────────────
 // Pick the pose for this moment. Purely visual: gameplay state is only read here.
 // Draw-frame speed where a walk becomes a jog and a jog becomes a sprint; ground covered by one full stride of each.
-const PACE={walk:WALK*0.45,sprint:WALK*1.22}, STRIDE={walk:26,run:38,burst:33,sprint:56};
+const PACE={walk:WALK*0.45,sprint:WALK*1.22}, STRIDE={walk:26,run:38,close:27,burst:33,sprint:56};
 // How a player is travelling right now. Bursting = still building up to a sprint.
 function gaitOf(p){
   const v=p._speed||0;
   if(p.want>PACE.sprint&&v<p.want*0.88&&v>PACE.walk*0.6)return'burst';
-  return v<PACE.walk?'walk':v>PACE.sprint?'sprint':'run';
+  if(v<PACE.walk)return'walk';
+  // Nearly on the man with the ball: hips drop, steps get short and quick
+  const o=ball.owner, gap=o&&o.team!==p.team&&o.role!=='gk'?Math.hypot(o.x-p.x,o.y-p.y):999;
+  p._closing=gap<(p._closing?62:50)&&(o.x-p.x)*(p._mx||0)+(o.y-p.y)*(p._my||0)>0;
+  if(p._closing&&v<PACE.sprint*1.15)return'close';
+  return v>PACE.sprint?'sprint':'run';
 }
 // Which of the five drawn angles fits the direction of travel; a small overlap stops it flickering.
 function viewOf(p,vx,vy){
@@ -455,6 +461,7 @@ function playerPose(p){
     return p.fall.kind==='trip'?['rise_side',up*(RETRO.frameCount('small','rise_side')-0.01)]:[a,(1-up)*(n-1)];
   }
   if(p.act&&p.act.t>=0){
+    if(p.act.spec)return shotPose(p.act);
     const A=ACTS[p.act.name], a=actAnim(p);
     return[a,Math.min(1,p.act.t/A.frames)*(RETRO.frameCount('small',a)-0.01)];
   }
@@ -465,12 +472,12 @@ function playerPose(p){
   if(hop<HOP){const a='hurdle_'+view;return[a,hop/HOP*(RETRO.frameCount('small',a)-0.01)];}
   if(p.reel&&fxT-p.reel.at<REEL)return[p.reel.anim,(fxT-p.reel.at)/REEL*(RETRO.frameCount('small',p.reel.anim)-0.01)];
   const ctrl=p.team==='home'?ctrl1:ctrl2;
-  if(p.controlled&&ball.owner===p&&!p.move&&ctrl.kickState!=='idle'&&(p._speed||0)<0.8)return[footOf(p,ctrl.aimY)+'_side',Math.min(2.6,ctrl.kickCharge*4)];   // standing: the leg winds up with the bar. Running: he runs on until he lets fly
+  if(p.controlled&&ball.owner===p&&!p.move&&ctrl.kickState!=='idle'&&(p._speed||0)<0.8)return[(footOf(p,ctrl.aimY)==='kick'?'skip':'skipL')+'_side',Math.min(2.9,ctrl.kickCharge*3)];   // standing: up on his toes, sizing it up. Running: he runs on until he lets fly
   const kick=fxT-(p._kickAt??-100);
   if(kick<18&&p._shot){const a=p.placed?'pass_side':footOf(p,p._aimY)+'_side', n=RETRO.frameCount('small',a);return[a,(0.42+0.57*kick/18)*n];}
   const pace=p._speed||0, mine=ball.owner===p, step=a=>[a,(p._stride||0)*RETRO.frameCount('small',a)];   // one running cycle per stride
   if(p.move&&mine&&p.move.name!=='knock'){
-    const a=p.move.name+(p.move.far?'L':'')+'_'+(turned(p.move)?p.move.view2:p.move.view), n=RETRO.frameCount('small',a), i=Math.min(n-1,p.move.t*n);
+    const V=moveView(p.move), a=p.move.name+(V.far?'L':'')+'_'+V.view, n=RETRO.frameCount('small',a), i=Math.min(n-1,p.move.t*n);
     return[a,p.move.rev?n-1-i:i];
   }
   if(p.planted)return['brake_'+view,Math.min(1,(fxT-p.plantAt)/11)*(RETRO.frameCount('small','brake_'+view)-1)];
@@ -489,13 +496,27 @@ function playerPose(p){
   return['idle_side',slow*1.3];
 }
 // Shots across the body come off the near foot, shots the other way off the far one (kickL)
-const turned=m=>m.name==='chop'&&m.t>0.56;   // after the cut he is drawn facing his new way
+// Which angle a player on a move is drawn from. In a chop his body comes round through every angle between the old way and the new.
+const viewFor=(x,y)=>{const a=Math.atan2(Math.abs(y),Math.abs(x))*180/Math.PI;return a<20?'side':(a<66?'d':'')+(y>0?'front':'back');};
+function moveView(m){
+  if(m.name!=='chop')return m;
+  const C=MOVES.chop, k=clamp((m.t-C.turn[0])/(C.turn[1]-C.turn[0]),0,1), a=Math.atan2(m.dy,m.dx)+m.turn*m.ang*k*k*(3-2*k), x=Math.cos(a), flip=k>0&&Math.abs(x)>0.1?x<0:k<1?m.flip:m.flip2;
+  return{view:viewFor(x,Math.sin(a)),flip,far:m.far!==(flip!==m.flip)};   // mirrored, his left leg is drawn as the right one
+}
 const footOf=(p,aimY)=>(aimY??0)>8?'kickL':'kick';
 const SIDE_ONLY=new Set(['volley','scissors','dink','kick','kickL']);
 // The drawn angle that fits where a kick is going, and which way round the player stands for it.
+// Way in, swing, follow-through: the picture for this moment of a shot
+function shotPose(a){
+  const s=a.spec, W=SHOTS.wind[s.wind], n=RETRO.frameCount('small',a.anim+'_side'), at=u=>[a.anim+'_side',Math.min(n-0.01,u*(n-1)+0.5)];
+  if(a.t<s.in){
+    const u=1-Math.pow(1-a.t/s.in,1.5); if(s.wind==='own')return at(W.into*u);
+    const w=s.wind+(a.anim.endsWith('L')?'L':'')+'_side'; return[w,u*(RETRO.frameCount('small',w)-0.01)];
+  }
+  return at(a.t<s.hit?lerp(W.into,s.contact,(a.t-s.in)/(s.hit-s.in)):lerp(s.contact,1,(a.t-s.hit)/(s.frames-s.hit)));
+}
 function actAnim(p){
   let{name,face}=p.act;
-  if(name==='shoot')return p.act.anim+'_side';
   if(name==='strike')name=footOf(p,p._aimY);
   if(SIDE_ONLY.has(name))return name+'_side';
   if(name==='getup')return'getup_'+p.act.view;
@@ -506,6 +527,7 @@ function actAnim(p){
 const facingLeft=p=>p.fall?p.fall.flip:p.reel&&fxT-p.reel.at<REEL?p.reel.flip:p.dive?p.dive.dx<0:p.act?.face?p.act.face[0]<0:p.act?.flip??p.dir<0;
 // The player whose SKILL move is playing: time slows and the camera leans in so it can be read.
 const showman=()=>phase!=='play'||cpuTestMode?null:[home[ctrlIdx],p2Mode?away[ctrlIdx2]:null].find(p=>p?.controlled&&p.move?.skill)??null;
+const shadowOf=anim=>/^(dive|divelow|getup|palm|smother|trip)_side/.test(anim)||anim.startsWith('slide')?13:7;
 function drawFootballer(p){
   // Stride follows ground covered, so feet never skate.
   const mx=p.x-(p._x??p.x), my=p.y-(p._y??p.y), d=Math.hypot(mx,my);
@@ -525,17 +547,11 @@ function drawFootballer(p){
   const[anim,frame]=playerPose(p), look=RETRO.playerLook(p,COL[p.team]);
   p._anim=anim;p._frame=frame;
   const x=p.x+(p.feinted?Math.sin(fxT*0.6)*BALANCE.feint.shimmerAmp:0), y=p.y+6;
-  RETRO.shadow(cx,x,y,/^(dive|divelow|getup|palm|smother|trip)_side/.test(anim)||anim.startsWith('slide')?13:7);
+  RETRO.shadow(cx,x,y,shadowOf(anim));
   if(p.controlled)RETRO.ring(cx,x,y-1,10,p.team==='home'?'#fde047':'#7fd4ff');
-  const flip=p.move&&anim.startsWith(p.move.name)?(turned(p.move)?p.move.flip2:p.move.flip):facingLeft(p);
-  if(p.move?.skill&&!reduceMotion.matches){   // where the body and the ball have just been
-    const G=p.move.ghosts??=[], T=p.move.trace??=[];
-    G.forEach((o,i)=>RETRO.sprite(cx,'small',look,o.anim,o.frame,o.x,o.y,flip,0.16+0.12*i));
-    if(fxT-(p.move.ghostAt??-9)>=MOVES.show.ghostEvery){p.move.ghostAt=fxT;G.push({anim,frame,x,y});if(G.length>3)G.shift();}
-    T.push([ball.x,ball.y+2]); if(T.length>26)T.shift();
-    for(let i=1;i<T.length;i++){cx.fillStyle=`rgba(255,225,74,${0.8*i/T.length})`;for(let k=0;k<3;k++)cx.fillRect(Math.round(lerp(T[i-1][0],T[i][0],k/3))-1,Math.round(lerp(T[i-1][1],T[i][1],k/3))-1,2,2);}
-  }
-  RETRO.sprite(cx,'small',look,anim,frame,x,y,flip,p.feinted&&!p.fooled?0.7:1,/^(run|burst|sprint|drive|dribble|brake)/.test(anim)?Math.round(p._lean*(anim.endsWith('side')?1:1.7)):0);
+  const flip=p.move&&anim.startsWith(p.move.name)?moveView(p.move).flip:facingLeft(p);
+  p._shot=[look,anim,frame,x,y,flip,p.feinted&&!p.fooled?0.7:1,/^(run|burst|sprint|drive|dribble|brake)/.test(anim)?Math.round(p._lean*(anim.endsWith('side')?1:1.7)):0];
+  RETRO.sprite(cx,'small',...p._shot);
 }
 function drawPlayerTags(p){
   if(showman())return;   // nothing over the feet while a skill plays
@@ -678,6 +694,7 @@ let endAt=0;
 // SECOND HALF: a drop ball where the first half stopped, for the side that had it. The others stand off as for a free kick.
 let drop=null;
 function setDropBall(){
+  TAPE.wipeTape();
   const o=ball.owner, team=(o??ball.passTo??lastPass?.p??lastKicker)?.team??'home', D=BALANCE.dropBall;
   const x=clamp(ball.x,PX+D.fromGoal,PX+PW-D.fromGoal), y=clamp(ball.y,PY+D.fromSide,PY+PH-D.fromSide), side=team==='home'?1:-1, mine=team==='home'?home:away;
   for(const p of[...home,...away])Object.assign(p,{fall:null,reel:null,move:null,act:null,first:null,dive:null,dash:null,show:null,vx:0,vy:0,missT:0,feinted:false,state:'idle'});
@@ -869,7 +886,7 @@ function initMatch(hDef=matchHomeDef,aDef=matchAwayDef){
   ball=mkBall();
   resetPossession();
   resetFx();
-  cutscene=null;halfTimeShown=false;lastDuelCut=-999;drop=null;
+  cutscene=null;halfTimeShown=false;lastDuelCut=-999;drop=null;TAPE.wipeTape();
   crowdReaction={kind:'idle',team:null,start:fxT,duration:1};
   managerReactions.home={pose:'calm',until:0};
   managerReactions.away={pose:'calm',until:0};
@@ -899,7 +916,7 @@ function resetKO(scored){
   // Goal tallies and tired legs carry over a goal; the celebration only gives a short breather
   [[teams.h,home],[teams.a,away]].forEach(([now,was])=>now.forEach((p,i)=>{p.stamina=Math.min(p.stamina,was[i].stamina+BALANCE.stamina.goalRest);p.goalsScored=was[i].goalsScored;if(was[i].hatTrickMode)hatTrick(p);}));
   home=teams.h; away=teams.a;
-  ball=mkBall(); releaseBall();
+  ball=mkBall(); releaseBall(); TAPE.wipeTape();
   ctrlIdx=home.findIndex(p=>p.role==='st');
   if(ctrlIdx<0)ctrlIdx=home.length-1;
   if(!cpuTestMode)home[ctrlIdx].controlled=true;
@@ -1006,8 +1023,10 @@ let possT=0, prevOwner=null;
 const teamChallengeT={home:0,away:0}, teamShotT={home:0,away:0};
 function endShot(){
   ball.shielded=ball.bypassesKeeper=ball.onFire=ball.isCurveShot=false;
-  ball.curveForce=0; ball.hop=false;
+  settle(ball); ball.hop=false;
 }
+// The spin comes off it: from here it flies like any other ball
+function settle(b){b.curveForce=b.dip=b.wobble=b.skim=0;b.kind=null;}
 function tickPossession(dt){
   tickActs(dt);
   // Once a shot becomes a loose ball, every player can contest it again.
@@ -1268,14 +1287,19 @@ function dink(p,inp){
 // The chop: a fake shot, then one foot knocks the ball across him to the side the stick points, ready for the other foot. Let go and shoot, and he hits it out of the cut.
 // Works during a shot wind-up too. The other moves come from the stick alone, see readMove. Pressed with a pass on its way to you it is a dummy.
 function skillButton(p,inp,cs,foes){
-  if(!cs.chord&&inp.passHeld&&inp.kickHeld){
+  if(!cs.chord&&(inp.skill||inp.passHeld&&inp.kickHeld)){
     const busy=p.act&&!p.act.done&&p.act.human!==true;
-    if(ball.owner===p&&!p.move&&!busy&&p.kickCD<=0&&p.missT<=0){
-      cs.chord=true;cs.kickState='idle';cs.kickCharge=0;p.act=null;
+    if(ball.owner===p&&!p.move?.skill&&!busy&&p.kickCD<=0&&p.missT<=0){
+      cs.chord=true;cs.solo=!!inp.skill;cs.waitKick=inp.kickHeld;cs.kickState='idle';cs.kickCharge=0;p.act=null;
       skillMove(p,inp,foes);
-    }else if(ball.passTo===p&&!ball.owner&&!p.act){cs.chord=true;p.first=null;tryDummy(p,null);}
+    }else if(ball.passTo===p&&!ball.owner&&!p.act){cs.chord=true;cs.solo=!!inp.skill;cs.waitKick=inp.kickHeld;p.first=null;tryDummy(p,null);}
   }
   if(!cs.chord)return inp;
+  if(cs.solo){   // the skill button on its own: shoot can be pressed straight away, unless it was already down (a fake shot)
+    if(!inp.kickHeld)cs.waitKick=false;
+    if(!inp.skill&&!cs.waitKick)cs.chord=false;
+    return{...inp,kickHeld:inp.kickHeld&&!cs.waitKick};
+  }
   if(!inp.passHeld&&!inp.kickHeld)cs.chord=false;
   return{...inp,kickHeld:false,passHeld:false,passPressed:false};   // until both are let go
 }
@@ -1285,7 +1309,7 @@ function skillMove(p,inp,foes){
   const his=foe?dx*(foe.y-p.y)-dy*(foe.x-p.x):0;
   // Way out: where the stick points; else round the side he is not on; else infield
   const turn=off>0.25&&Math.abs(cross)>0.05?Math.sign(cross):Math.abs(his)>3?-Math.sign(his):Math.sign(dx*(MY-p.y)-dy*(MX-p.x))||1;
-  const name='chop', a=Math.atan2(dy,dx)+turn*(off>0.25?Math.max(off,MOVES.chop.least):MOVES.chop.side), wx=Math.cos(a), wy=Math.sin(a);   // where you point, but never straight on: that would not be a cut
+  const name='chop', a=Math.atan2(dy,dx)+turn*(off>0.25?off>2.9?MOVES.chop.most:off:MOVES.chop.side), wx=Math.cos(a), wy=Math.sin(a);   // where you point, but never straight on or right round: that would not be a cut
   const again=p.moveCD>MOVES.cooldown*0.25;
   startMove(p,name,dx,dy,wx,wy); Object.assign(p.move,{skill:true,again});
   showCallout(MOVES.names[name],p.x,p.y-46,46);
@@ -1322,13 +1346,14 @@ function tickActs(dt){
   tickFalls(dt);
   for(const p of [...home,...away]){
     const a=p.act; if(!a)continue;
-    const A=ACTS[a.name];
+    const A=a.spec??ACTS[a.name];
     if(!a.done&&(a.air?ball.owner:ball.owner!==p)){p.act=null;continue;}      // robbed before the ball was struck
     faceAct(p);
     if(a.name==='dummy'&&!a.done){const v=Math.max(1,Math.hypot(ball.vx,ball.vy));a.t=Math.max(a.t,A.hit-dt-Math.max(0,(p.x-ball.x)*ball.vx+(p.y-ball.y)*ball.vy)/v/v);}   // in step with the ball
     a.t+=a.wait&&!a.done?Math.max(0,Math.min(dt,A.hit-1-a.t)):dt;
     if(!a.done&&a.t>=A.hit){a.done=true;if(!a.air){a.fire();if(!a.shot)p.state='kick';}else if(dst(p,ball)<28)a.fire();}
-    if(a.t>=A.frames)p.act=null;
+    if(a.shot)stepThrough(p,a,dt);
+    if(a.t>=A.frames){p.act=null;p.watch=a.shot?SHOTS.watch:0;}
   }
 }
 // Pick the receiver: the teammate the stick points at; otherwise the best forward option.
@@ -1465,7 +1490,7 @@ function handle(p,side){
   }
   const away=Math.sign(off)||(Math.random()<0.5?-1:1);
   if(D&&Math.random()>rate(p,'strongHand')){   // a hand to it, but not enough of one
-    ball.vx*=0.72;ball.vy=ball.vy*0.7+away*0.25;ball.vz=Math.min(1.1,Math.max(ball.vz,0.4));ball.curveForce=0;p.kickCD=40;
+    ball.vx*=0.72;ball.vy=ball.vy*0.7+away*0.25;ball.vz=Math.min(1.1,Math.max(ball.vz,0.4));settle(ball);p.kickCD=40;
     spawnSparks(ball.x,ball.y,'kick',6);sndBallHit(sp);showCallout('GOT A HAND TO IT!',p.x,p.y-40,50);
     return;
   }
@@ -1491,11 +1516,23 @@ function shotPath(p,line,side){
 function watchedGo(p,line,side){
   if(Math.abs(ball.x-line)<70&&Math.abs(ball.y-MY)<GH)keeperMood(p,'point_side',60);
 }
+// Just after a shot he watches it: a bit of drift, or the ball coming back past him, does not spin him round. away: he is setting off the other way.
+// The kicking foot lands in front, then the rest of him comes over it. Without this the planted foot would slide back under him.
+function stepThrough(p,a,dt){
+  const s=a.spec; if(!s||!a.done||!a.face)return;
+  if(lerp(s.contact,1,(a.t-s.hit)/(s.frames-s.hit))<SHOTS.carry.from)return;
+  const d=Math.hypot(a.face[0],a.face[1])||1, fx=a.face[0]/d, fy=a.face[1]/d, more=Math.max(0,SHOTS.carry.pace-Math.max(0,p.vx*fx+p.vy*fy))*dt;
+  p.x=clamp(p.x+fx*more,PX+4,PX+PW-4); p.y=clamp(p.y+fy*more,PY+4,PY+PH-4);
+}
+function watching(p,away,dt){
+  if(!(p.watch>0))return false;
+  p.watch=away||ball.owner===p?0:p.watch-dt; return p.watch>0;
+}
 function keeperMood(p,anim,frames){p.mood={anim,from:fxT,until:fxT+frames};}
 // After a goal the keepers finish what they were doing: the dive, the floor, the long look back at the net
 function keepersAfterGoal(dt){
   tickFalls(dt);
-  for(const p of [...home,...away])if(p.act?.shot&&(p.act.t+=dt)>=ACTS[p.act.name].frames)p.act=null;
+  for(const p of [...home,...away])if(p.act?.shot){stepThrough(p,p.act,dt);if((p.act.t+=dt)>=(p.act.spec??ACTS[p.act.name]).frames)p.act=null;}
   for(const p of [home[0],away[0]]){
     if(p.dive)keeperUpdate(p,[],[],dt);
     else if(p.act){p.act.t+=dt;if(p.act.t>=ACTS[p.act.name].frames){p.act=null;p.beatT=0;}}
@@ -1593,8 +1630,17 @@ function keeperUpdate(p,players,opps,dt){
 }
 
 // The upward speed that brings a shot to the goal line at height `to`
+function flightTime(distance,speed){const k=airDecay(), left=1-(1-k)*distance/speed;return clamp(left>0?Math.log(left)/Math.log(k):60,3,60);}
+// Up and down for each kind of strike: a dipper goes up steeply and drops late, a skidder is hit into the turf in front of the keeper
+function shapeFlight(b,kind,distance,speed,height){
+  const G=PHYSICS.ball.gravity, F=SHOTS, T=flightTime(distance,speed), z=b.z, u=clamp(height/38,0,1);
+  b.kind=kind; b.dip=b.wobble=b.skim=0;
+  if(kind==='dip'&&T>14){b.dip=F.dip.pull;b.vz=(lerp(...F.dip.height,u)-z)/T+(G+b.dip)*T/2;}
+  else if(kind==='knuckle'){b.wobble=F.knuckle.wobble*(Math.floor(fxT/7)&1?1:-1);b.wobT=0;}
+  else if(kind==='skim'&&T>12){const a=T*F.skim.land, r=T-a;b.vz=G*a/2-z/a;b.skim=clamp(lerp(...F.skim.height,u)/r+G*r/2,0.6,2.4);}
+}
 function liftFor(distance,speed,from,to){
-  const k=airDecay(), left=1-(1-k)*distance/speed, T=clamp(left>0?Math.log(left)/Math.log(k):60,3,60);
+  const T=flightTime(distance,speed);
   const vz=(to-from)/T+PHYSICS.ball.gravity*T/2;
   return to<8?Math.min(vz,0.7):vz;   // low ones are driven, not lobbed
 }
@@ -1607,13 +1653,27 @@ function aiShotHeight(distance,spread){
 // ── AI ACTIONS ────────────────────────────────────────────────────────────────
 // Swing first: fire is called when boot meets ball.
 function aiStrike(p,goalX,power,fire){
-  const aim=(Math.random()<0.5?-1:1); p._aimY=aim*20; const T=technique(p,power,aim*0.6);
-  startAct(p,'shoot',{x:goalX,y:MY},fire,3); p.act.anim=T.anim; p.act.shot=true; p.aiTech=T;
+  const aim=(Math.random()<0.5?-1:1); p._aimY=aim*20; const T=technique(p,power,aim*(Math.random()<0.45?0.2:0.6));
+  takeShot(p,T,{x:goalX,y:MY},fire); p.aiTech=T;
+}
+// How he gets to the ball: hurried, running on to it, or with time to set himself
+function windFor(p,T){
+  const sp=Math.hypot(p.vx,p.vy), foes=p.team==='home'?away:home;
+  if(T.cut||foes.some(o=>o.role!=='gk'&&!o.fall&&dst(o,p)<24))return'snap';
+  if(T.name==='placed'||T.name==='poke'||T.name==='trivela')return'own';   // these need no run-up, and the trivela would give itself away
+  if(sp>1)return T.name==='curl'?'loop':'stride';
+  return sp<0.45||T.name==='knuckle'?'skip':'own';
+}
+function takeShot(p,T,to,fire){
+  startAct(p,'shoot',to,fire);
+  const wind=windFor(p,T), lead=SHOTS.wind[wind].frames, hit=lead+SHOTS.swing;
+  Object.assign(p.act,{anim:T.anim,shot:true,spec:{strike:T.name,wind,in:lead,hit,frames:hit+SHOTS.follow[T.name],contact:T.name==='placed'?SHOTS.placedContact:SHOTS.contact}});
 }
 // Bend a computer shot the way the foot that hit it would, and still bring it back to its target
 function aiCurl(p,goalX){
-  const b=p.aiTech?.bend; p.aiTech=null; if(!b||Math.abs(ball.vx)<2)return;
-  const side=Math.sign(goalX-ball.x), line=side>0?PX+PW:PX, want=ball.y+ball.vy/ball.vx*(line-ball.x); ball.curveForce=b*0.13; ball.isCurveShot=true;
+  const T=p.aiTech, b=T?.bend; p.aiTech=null; if(!T||Math.abs(ball.vx)<2)return;
+  shapeFlight(ball,T.name,Math.abs(goalX-ball.x),Math.abs(ball.vx),6+Math.random()*26); if(!b)return;
+  const side=Math.sign(goalX-ball.x), line=side>0?PX+PW:PX, want=ball.y+ball.vy/ball.vx*(line-ball.x); ball.curveForce=b*0.13*SHOTS.curl; ball.isCurveShot=true;
   for(let n=0;n<3;n++){const f={...ball};for(let i=0;i<90&&(line-f.x)*side>0&&Math.abs(f.vx)>0.5;i++)advanceFlight(f,1,false);ball.vy-=(f.y-want)*ball.vx/((line-ball.x)||1);}
 }
 function aiShoot(p,goalX,power){
@@ -1848,11 +1908,15 @@ function steer(p,wx,wy,dt){
 // Turns and feints come from how the stick is used, see MOVES in game.config.js.
 function startMove(p,name,dx,dy,wx,wy){
   const flip=Math.abs(dx)>0.1?dx<0:p.dir<0, s=flip?-1:1, lx=-dy*s, ly=dx*s;       // l = towards the drawn kicking foot
-  const viewFor=(x,y)=>{const a=Math.atan2(Math.abs(y),Math.abs(x))*180/Math.PI;return a<20?'side':(a<66?'d':'')+(y>0?'front':'back');}, view=viewFor(dx,dy);
+  const view=viewFor(dx,dy);
+  if(name==='chop'){   // a cut to the side: never straight on, and never right round
+    const h=Math.atan2(dy,dx), o=Math.atan2(dx*wy-dy*wx,dx*wx+dy*wy), a=h+(o<0?-1:1)*clamp(Math.abs(o),MOVES.chop.least,MOVES.chop.most); wx=Math.cos(a); wy=Math.sin(a);
+  }
   p.move={name,t:0,dx,dy,lx,ly,wx,wy,flip,view,rev:name==='roll'&&wx*lx+wy*ly>0,
     far:(name==='chop'||name==='stepover'||name==='feint')&&wx*lx+wy*ly>0.05,judged:false};   // far: off the other foot, so he always goes away from the leg that sold it
   p.move.turn=(p.move.far?1:-1)*s; p.move.ang=Math.abs(Math.atan2(dx*wy-dy*wx,dx*wx+dy*wy));   // turn: 1 = to his right, always off the other foot
-  p.move.view2=viewFor(wx,wy); p.move.flip2=Math.abs(wx)>0.1?wx<0:flip;
+  p.move.flip2=Math.abs(wx)>0.1?wx<0:flip;
+  p.move.from=[ball.x-p.x,ball.y-p.y];
   p.moveCD=MOVES.cooldown; p.lastMove=name; p.planted=false; p.stamina=Math.max(0,p.stamina-MOVES.stamina);
 }
 function readMove(p,wx,wy,foes,dt,ai){
@@ -1864,10 +1928,7 @@ function readMove(p,wx,wy,foes,dt,ai){
   const foe=foes.some(o=>{const d=dst(o,p);return o.role!=='gk'&&d<MOVES.foeRange&&(dx*(o.x-p.x)+dy*(o.y-p.y))/(d||1)>0.3;});
   if(p.moveCD>0&&(off<=2.2||p.lastMove==='dragback'))return;      // a pull-back may follow straight after another move
   const go=name=>startMove(p,name,dx,dy,wx/(want||1),wy/(want||1));   // see also skillButton
-  if(ai){
-    if(off>2.2&&foe&&Math.random()<0.25*dt)go('dragback');
-    else if(foe&&Math.random()<MOVES.aiChance*(1+BALANCE.cpu.attitude.moves*drive[p.team].bold*(p.ego-1))*dt)go(off>0.9?'chop':off>0.5?'feint':'stepover');
-  }
+  if(ai){if(off>2.2&&foe&&Math.random()<0.25*dt)go('dragback');}   // everything else they do on purpose, see botSkill
   else if(off>2.2)go('dragback');
   else if(off>0.95&&sp<0.95)go('roll');
   else if(off>1.25&&foe)go('chop');
@@ -1875,12 +1936,33 @@ function readMove(p,wx,wy,foes,dt,ai){
   else if(foe&&sp>0.45&&before>0.8&&want<before*0.55)go('stepover');
   else if(want>SPRINTSPD*0.8&&sp>0.4&&sp<1.5&&off<0.4&&!foe)go('knock');
 }
+// ── THE CHOP, WORKED OUT BEFORE IT STARTS ────────────────────────────────────
+// The ball is already rolling and keeps rolling, slowing down. He times his steps so that the drawn foot (MOVES.chop.foot) comes down
+// right on it. The hit sends it off at `kick` px a frame, the grass slows it by `drag`, and he pushes off and runs on to it.
+function planChop(p,m){
+  const C=MOVES.chop, Ta=C.cut*C.frames, Tb=C.frames-Ta, {dx,dy,wx,wy}=m, V=moveView({...m,t:C.cut}), foot=C.foot[V.far?'L':'R'][V.view];
+  const sp=clamp(Math.hypot(p.vx,p.vy),0.6,1.6), P0=[p.x,p.y], V0=[p.vx*Ta,p.vy*Ta], B0=[ball.x,ball.y];
+  const hold=[(V.flip?-1:1)*foot[0]+wx*5, 5-foot[1]+wy*4];                    // from him to the ball as the inside of the foot meets it
+  let roll=sp*Ta*0.6; const on=(B0[0]-P0[0]-hold[0])*dx+(B0[1]-P0[1]-hold[1])*dy+roll; roll+=Math.max(0,sp*Ta*0.4-on);
+  const inside=(x,y)=>[clamp(x,PX+PRAD,PX+PW-PRAD),clamp(y,PY+PRAD,PY+PH-PRAD)], B1=[B0[0]+dx*roll,B0[1]+dy*roll], P1=inside(B1[0]-hold[0],B1[1]-hold[1]);
+  const far=C.kick/C.drag*(1-Math.exp(-C.drag*Tb)), E=[B1[0]+wx*far,B1[1]+wy*far], out=1.5*agility(p);
+  const beside=(Math.abs(wx)>0.3?Math.sign(wx):Math.sign(dx)||1)*lerp(9*Math.abs(wx),10,clamp(-wy*2,0,1));   // cutting up the screen he runs next to it, so his body never hides it
+  const P2=inside(E[0]-beside,E[1]-wy*7-2);
+  return{Ta,Tb,roll,P0,P1,P2,V0,V1:[dx*0.25*Ta,dy*0.25*Ta],V1b:[dx*0.25*Tb,dy*0.25*Tb],V2:[wx*out*Tb,wy*out*Tb],B0,B1};
+}
+const glide=(a,va,b,vb,s)=>[0,1].map(i=>(2*s**3-3*s*s+1)*a[i]+(s**3-2*s*s+s)*va[i]+(3*s*s-2*s**3)*b[i]+(s**3-s*s)*vb[i]);
+function chopBody(m){const C=MOVES.chop,K=m.plan; return m.t<C.cut?glide(K.P0,K.V0,K.P1,K.V1,m.t/C.cut):glide(K.P1,K.V1b,K.P2,K.V2,Math.min(1,(m.t-C.cut)/(1-C.cut)));}
+function chopBall(m){
+  const C=MOVES.chop, K=m.plan, s=m.t/C.cut;
+  if(s<1){const d=K.roll*(s-0.4*s*s)/0.6; return[K.B0[0]+m.dx*d,K.B0[1]+m.dy*d];}
+  const d=C.kick/C.drag*(1-Math.exp(-C.drag*(m.t-C.cut)*C.frames)); return[K.B1[0]+m.wx*d,K.B1[1]+m.wy*d];
+}
 // Drives the body while a move plays. Returns true when it has taken over from normal running.
 function runMove(p,wx,wy,foes,dt){
   const m=p.move; if(!m)return false;
   if(ball.owner!==p||p.missT>0){p.move=null;return false;}
   m.t+=dt/MOVES[m.name].frames;
-  if(m.name!=='knock'&&!m.judged&&m.t>0.5){
+  if(m.name!=='knock'&&!m.judged&&m.t>(m.name==='chop'?0.3:0.5)){
     m.judged=true;
     const foe=foes.filter(o=>o.role!=='gk'&&!o.controlled&&dst(o,p)<MOVES.foeRange).sort((a,b)=>dst(a,p)-dst(b,p))[0];
     const near=foe?dst(foe,p):0, extra=m.skill?(near>MOVES.sweet[0]&&near<MOVES.sweet[1]?MOVES.skillBonus:0):0;
@@ -1899,11 +1981,11 @@ function runMove(p,wx,wy,foes,dt){
     if(!m.hit){m.hit=true;if(m.skill){sndTap();spawnDust(ball.x,ball.y+3,-m.wx*2,-m.wy*2,5);}}
     p.chopAt=fxT;p.chopTo=m.turn;
   }
-  if(m.t>=1){p.move=null;if(m.name!=='knock')p.surge=MOVES.surge;return false;}
+  if(m.t>=1){if(m.name==='chop'){p._stride=moveView(m).far?0.96:0.46;p.dir=Math.sign(ball.x-p.x)||p.dir;}p.move=null;if(m.name!=='knock')p.surge=MOVES.surge;return false;}
   if(m.name==='knock')return false;
   const quick=agility(p), blend=(vx,vy,k)=>{const b=1-Math.pow(1-k,dt);p.vx+=(vx-p.vx)*b;p.vy+=(vy-p.vy)*b;};
   if(m.name==='stepover'){if(m.skill&&m.t>0.66)blend(m.wx*1.5*quick,m.wy*1.5*quick,0.22);else blend(m.dx*0.75,m.dy*0.75,0.10);}
-  else if(m.name==='chop'){if(m.t<MOVES.chop.cut)blend(m.dx*0.7,m.dy*0.7,0.18);else blend(m.wx*1.5*quick,m.wy*1.5*quick,0.24);}
+  else if(m.name==='chop'){m.plan??=planChop(p,m); const[x,y]=chopBody(m), k=1/Math.max(dt,0.01); p.vx=(x-p.x)*k; p.vy=(y-p.y)*k;}
   else if(m.name==='roll')blend(m.wx*0.85*quick,m.wy*0.85*quick,0.14);
   else if(m.name==='feint'){
     const away=Math.sign(m.dx*m.wy-m.dy*m.wx)||1;                 // sell it the wrong way, then go
@@ -1917,12 +1999,11 @@ function moveBall(b,p){
   const m=p.move, path=MOVES[m.name].path, i=Math.max(1,path.findIndex(k=>k[0]>=m.t)), A=path[i-1], B=path[i], u=clamp((m.t-A[0])/(B[0]-A[0]),0,1);
   const f=lerp(A[1],B[1],u), l=lerp(A[2],B[2],u)*(m.rev||m.far?-1:1), cut=MOVES[m.name].cut??(m.skill&&m.name!=='dragback'&&m.name!=='roll'?0.7:1), k=clamp((m.t-cut)/(1.001-cut),0,1), e=k*(2-k);
   let bx=lerp(m.dx*f+m.lx*l,m.wx*12,e), by=lerp(m.dy*f+m.ly*l,m.wy*12,e);   // after the cut it runs off the way he is going
-  if(m.name==='chop'){   // sits by the foot that sells the shot, then that foot knocks it across the front of him and he goes after it
-    const C=MOVES.chop, q=clamp((m.t-C.cut)/C.sweep,0,1), s=q*(2-q), away=Math.atan2(Math.abs(l),f), a=Math.atan2(m.dy,m.dx)+m.turn*lerp(-away,m.ang+(m.wy<-0.3?0.55:0.2),s);   // ends beside the other foot, and clear of his body when he heads up the screen
-    const near=Math.hypot(f,l), r=q<1?lerp(near,C.reach,s):lerp(C.reach,14,clamp((m.t-C.cut-C.sweep)/(1-C.cut-C.sweep),0,1)**1.5);
-    bx=Math.cos(a)*r; by=Math.sin(a)*r;
+  if(m.name==='chop'&&m.plan){   // the ball rolls on its own; only the foot changes where it is going
+    const[x,y]=chopBall(m); b.spin+=(x-b.x)*0.3; b.x=clamp(x,PX+BRAD,PX+PW-BRAD); b.y=clamp(y,PY+BRAD,PY+PH-BRAD);
+    b.z=0; b.vx=b.vy=b.vz=0; b.carrier=p; b.lastX=p.x; b.lastY=p.y; b.stride=0; p.moveOff=[b.x-p.x,b.y-p.y,fxT]; return;
   }
-  const x=p.x+bx, y=p.y+3+by*0.75;
+  const g=clamp(m.t*MOVES[m.name].frames/8,0,1), ease=g*g*(3-2*g), x=p.x+lerp(m.from[0],bx,ease), y=p.y+lerp(m.from[1],3+by*0.75,ease);   // gathered from where it was rolling
   b.spin+=(x-b.x)*0.25; b.x=clamp(x,PX+BRAD,PX+PW-BRAD); b.y=clamp(y,PY+BRAD,PY+PH-BRAD);
   b.z=0; b.vx=b.vy=b.vz=0; b.carrier=p; b.lastX=p.x; b.lastY=p.y; b.stride=0;
   p.moveOff=[b.x-p.x,b.y-p.y,fxT];
@@ -1932,6 +2013,33 @@ function moveBall(b,p){
 // How hard a computer team is going for it. bold: always there, from pride. push: grows when they are behind, and late on when level.
 const drive={home:{bold:0,push:0},away:{bold:0,push:0}};
 let pushTold=false;
+// ── COMPUTER PLAYERS TAKING A MAN ON ─────────────────────────────────────────
+// Sizes up each defender once as he closes in. Which move depends on where he comes from and where the room is; near goal a chop sets up the shot.
+function botSkill(p,opps,goalX,isAtk,isDef){
+  const B=MOVES.bots, near=opps.filter(o=>o.role!=='gk'&&!o.fall&&!o.feinted&&dst(o,p)<B.near).sort((a,b)=>dst(a,p)-dst(b,p))[0];
+  if(!near||p.move||p.moveCD>0||p.kickCD>0||p.missT>0||p.stamina<MOVES.stamina+8||p.sized===near&&fxT-p.sizedAt<B.again)return;
+  p.sized=near;p.sizedAt=fxT;
+  const toGoal=Math.hypot(goalX-p.x,MY-p.y), inRange=toGoal<B.range&&!isDef, A=BALANCE.cpu.attitude;
+  if(Math.random()>(B.chance+B.ego*A.moves*(p.ego-1)+(inRange&&isAtk?B.shot:0))*(isDef?B.deep:1))return;
+  const[hx,hy]=headingOf(p), sp=Math.hypot(p.vx,p.vy), d=dst(near,p)||1, ahead=(hx*(near.x-p.x)+hy*(near.y-p.y))/d, his=Math.sign(hx*(near.y-p.y)-hy*(near.x-p.x))||1;
+  // How good it is to come out at angle a from the way he is running: room there, nearer the goal, and away from the man
+  const worth=a=>{
+    const c=Math.cos(a), s=Math.sin(a), x=hx*c-hy*s, y=hx*s+hy*c, X=p.x+x*48, Y=p.y+y*48;
+    if(X<PX+18||X>PX+PW-18||Y<PY+16||Y>PY+PH-16)return{v:-99,x,y};
+    const room=Math.min(70,...opps.filter(o=>o.role!=='gk').map(o=>Math.hypot(o.x-X,o.y-Y)));
+    return{v:room+(toGoal-Math.hypot(goalX-X,MY-Y))*(inRange?0.8:0.45)+(Math.sign(a)===his?-14:0),x,y};
+  };
+  const best=(...angles)=>angles.map(worth).reduce((a,b)=>a.v>b.v?a:b), go=(name,w)=>{
+    if(w.v<=-99)return; startMove(p,name,hx,hy,w.x,w.y); p.move.skill=true;
+    if(name==='chop'&&inRange)p.setUp=fxT+MOVES.chop.frames+B.follow;
+    p.exit={x:w.x,y:w.y,until:fxT+MOVES[name].frames+16}; showCallout(MOVES.names[name],p.x,p.y-46,40);
+  };
+  if(ahead<-0.1){if(sp>0.6&&d<30&&Math.random()<0.5)go('dragback',best(2.6,-2.6));return;}   // on his heels: stop and let him run past
+  if(sp<0.7){go('roll',best(1.4,-1.4));return;}
+  const wide=best(1.25,-1.25), slip=best(0.6,-0.6);
+  if(inRange&&laneBlocked(p,goalX,opps)||wide.v>slip.v+20||Math.random()<0.2)go('chop',wide);
+  else go(Math.random()<0.5?'stepover':'feint',slip);
+}
 function readDrive(){
   const A=BALANCE.cpu.attitude, D=drive.away, behind=score[0]-score[1], late=clamp(1-timer/MATCH_S/A.lateFrom,0,1);
   if(p2Mode){D.bold=D.push=0;return;}
@@ -2009,6 +2117,8 @@ function aiUpdate(players,opps,dt){
 
     if(p.act&&!p.act.done){
       tx=p.x+p.vx*14;ty=p.y+p.vy*14;   // winding up: run on in the same line
+    } else if(hasBall&&(p.move?.skill||p.exit&&fxT<p.exit.until&&!(p.setUp>fxT))){
+      const w=p.move??p.exit; tx=p.x+(w.wx??w.x)*60; ty=p.y+(w.wy??w.y)*60;   // see the move through, then away into the room he made
     } else if(hasBall){
       const isAtk=p.role==='st'||p.role==='lw'||p.role==='rw';
       const isDef=p.role==='cb'||p.role==='lb'||p.role==='rb';
@@ -2023,7 +2133,7 @@ function aiUpdate(players,opps,dt){
         takeOn=bold&&!isDef&&p.ego>=2&&ahead<=1, release=(openRun?1.5:takeOn?A.takeOn:p.quickT>0&&pressed?0.4:pressed?0.8:1)*(isMid?lo:hi);   // one man to beat: a confident player backs himself
       if(prevOwner===p&&possT>=release&&!goodShot&&fxT>=(p.scanAt||0)){
         p.scanAt=fxT+7;
-        if(aiPass(p,players,pressed||possT>hi*1.6))continue;
+        if(!(p.setUp>fxT)&&aiPass(p,players,pressed||possT>hi*1.6))continue;
       }
       // Defenders dribble toward midfield; attackers/mids push to goal
       tx=isDef?(isHome?MX-20:MX+20):goalX; ty=MY+(p.hy-MY)*0.25;
@@ -2038,10 +2148,9 @@ function aiUpdate(players,opps,dt){
       const psStars=p.starLevels?.powerShot??0;
       const psThresh=psStars>=3&&isAtk?CPU.starStrikerPowerShotChance*dt:PS.activateChance*starSkill*comebackMult*dt;
       const shotReady=p.kickCD<=0&&teamShotT[p.team]<=0;
-      if(isAtk&&blocked&&!p.move&&!p.act&&!(p.moveCD>0)&&Math.abs(goalX-p.x)<230&&dst(close,p)<44&&Math.random()<0.03*dt){
-        const[hx,hy]=headingOf(p), out=Math.sign(p.y-close.y)||1, [wx,wy]=nrm(d2*0.55,out); startMove(p,'chop',hx,hy,wx,wy); p.move.skill=true;
-      }
-      const laneMult=(blocked?CPU.blockedLaneMult:1)*(bold&&!isDef&&openRun&&Math.abs(p.x-goalX)>A.closeIn?A.patience:1);   // clear run at goal: carry it closer instead of shooting early
+      const setUp=p.setUp>fxT&&!blocked;   // just chopped his way to a sight of goal
+      if(!setUp)botSkill(p,opps,goalX,isAtk,isDef);
+      const laneMult=(setUp?MOVES.bots.shoot:1)*(blocked?CPU.blockedLaneMult:1)*(bold&&!isDef&&openRun&&Math.abs(p.x-goalX)>A.closeIn?A.patience:1);   // clear run at goal: carry it closer instead of shooting early
       // Shoot BEFORE crossing into the penalty area (20px buffer outside the 18; 3★ wider)
       const boxPad=p.overallStars>=3?45:20;
       const nearBox=isHome
@@ -2055,7 +2164,7 @@ function aiUpdate(players,opps,dt){
         (_dg>=225&&_dg<=330&&_dy<62)         // long-range central rocket
       );
       // In shooting position: shoot at a per-frame rate (not instantly), less when the lane is blocked
-      if((nearBox||inFlameZone)&&shotReady&&Math.random()<CPU.boxShootChance*laneMult*(1+A.shoot*bold+A.shootPush*push)*dt){
+      if((nearBox||inFlameZone||setUp)&&!p.move?.skill&&shotReady&&Math.random()<CPU.boxShootChance*laneMult*(1+A.shoot*bold+A.shootPush*push)*dt){
         const psPick=psStars>=3&&isAtk?0.75:0.35;
         if(canSkill(p,'powerShot')&&Math.random()<psPick){
           aiStrike(p,goalX,1,()=>{ activateSkill(p,'powerShot');
@@ -2184,7 +2293,9 @@ function aiUpdate(players,opps,dt){
     const running=Math.hypot(p.vx,p.vy)>.17;
     p.state=p.kickCD>beforeKick?'kick':running?'run':'idle';
     if(p.act?.face)p.dir=p.act.face[0]<0?-1:1;
-    else if(Math.abs(p.vx)>.24)p.dir=Math.sign(p.vx);
+    else if(p.move?.name==='chop'){}                 // the drawing turns him, not his facing
+    else if(watching(p,p.vx*p.dir<-.8,dt)){}
+    else if(Math.abs(p.vx)>Math.max(.24,Math.abs(p.vy)*.25))p.dir=Math.sign(p.vx);   // a slight drift does not turn him round
     else if(!running)p.dir=ball.x>p.x?1:-1;
 
     if(running&&weatherMode==='rain'&&Math.random()<.012*dt)spawnSplash(p.x,p.y+5);
@@ -2227,6 +2338,11 @@ function updateWeather(dt){
 
 // ── BALL PHYSICS ─────────────────────────────────────────────────────────────
 function advanceFlight(ball,dt,effects){
+  if(ball.wobble){   // no spin on it: it drifts one way and then the other, more the further it goes
+    const w=Math.PI*2/SHOTS.knuckle.period, off=t=>Math.sin(w*t)*Math.min(1,t/16), t=ball.wobT; ball.wobT+=dt;
+    ball.y+=ball.wobble*(off(ball.wobT)-off(t)); if(ball.z>3)ball.z+=ball.wobble*0.3*(off(ball.wobT*1.3)-off(t*1.3));
+  }
+  if(ball.dip&&ball.z>0)ball.vz-=ball.dip*dt;
   if(ball.isCurveShot) {
       ball.vy += ball.curveForce * dt;
       ball.curveForce *= Math.pow(0.96, dt); // fade out curve force
@@ -2242,7 +2358,7 @@ function advanceFlight(ball,dt,effects){
 
   ball.x+=ball.vx*dt; ball.y+=ball.vy*dt;
   ball.z+=ball.vz*dt; ball.vz-=BP.gravity*dt;
-  ball.spin+=ball.vx*BP.spinRate*dt;
+  ball.spin+=ball.vx*BP.spinRate*dt*(ball.kind==='knuckle'?0.05:ball.kind==='curl'||ball.kind==='dip'?1.7:1);
   const eff=Math.pow(BP.friction+frictionMod,dt);
   ball.vx*=eff; ball.vy*=eff;
   // Extra rolling resistance when ball is on the ground
@@ -2258,8 +2374,12 @@ function advanceFlight(ball,dt,effects){
   }
   if(ball.z<0){
     ball.z=0;
-    const b=Math.abs(ball.vz);
-    if(b>(ball.hop?0.45:BP.minBounceSpeed)){ball.vz=-b*(ball.hop?0.72:BP.groundBounceCoeff+bounceMod);ball.squash=Math.min(0.45,b*0.2);if(effects){spawnBounce(ball.x,ball.y,b);if(weatherMode==='rain'&&b>0.5)spawnSplash(ball.x,ball.y);if(b>1.6)rumbleBounce();}}
+    const b=Math.abs(ball.vz), skim=ball.skim;
+    ball.dip=ball.wobble=ball.skim=0;
+    if(skim){   // skids off the turf and rears up
+      ball.vz=skim;ball.squash=0.45;
+      if(effects){spawnBounce(ball.x,ball.y,3);spawnDust(ball.x,ball.y,-ball.vx,-ball.vy,7);sndBallHit(3);if(weatherMode==='rain')spawnSplash(ball.x,ball.y);}
+    }else if(b>(ball.hop?0.45:BP.minBounceSpeed)){ball.vz=-b*(ball.hop?0.72:BP.groundBounceCoeff+bounceMod);ball.squash=Math.min(0.45,b*0.2);if(effects){spawnBounce(ball.x,ball.y,b);if(weatherMode==='rain'&&b>0.5)spawnSplash(ball.x,ball.y);if(b>1.6)rumbleBounce();}}
     else ball.vz=0;
   }
 
@@ -2336,8 +2456,8 @@ function updateBall(dt){
 function goalScore(team){
   if(phase!=='play')return;
   score[team]++;
-  phase='goal'; goalFlash=90;
-  ball.inGoal=team===0?1:-1; ball.netted=false; ball.isCurveShot=false; ball.curveForce=0;
+  phase='goal'; goalFlash=90; TAPE.markGoal();
+  ball.inGoal=team===0?1:-1; ball.netted=false; ball.isCurveShot=false; settle(ball);
   startGoalFx(team);
   crowdReact(team===0?'crowd-cheer':'crowd-angry');   // the stadium is mostly home fans
   spawnSparks(ball.x,ball.y,'kick',22);
@@ -2359,7 +2479,11 @@ function goalScore(team){
     }
   }
   triggerCommentary('goal');
-  setTimeout(()=>resetKO(team), RULES.goalResetDelay);
+  const match=home;
+  setTimeout(()=>{if(phase!=='goal'||home!==match)return;   // the match was left in the meantime
+    const own=lastKicker?.team!==(team===0?'home':'away');
+    if(!TAPE.play({who:own?'OWN GOAL':lastKicker.name.toUpperCase(),colour:COL[team===0?'home':'away'].shirt},()=>resetKO(team)))resetKO(team); else cutscene=null;
+  }, RULES.goalResetDelay);
 }
 
 // ── CONTROLLED PLAYER ─────────────────────────────────────────────────────────
@@ -2415,7 +2539,9 @@ function updateControlled(p,inp,dt,cs=ctrl1){
     cs.lastDir=nd;
   }
   if(p.act?.face)p.dir=p.act.face[0]<0?-1:1;
-  else if(Math.abs(p.vx)>0.2)p.dir=Math.sign(p.vx);
+  else if(p.move?.name==='chop'){}
+  else if(watching(p,inp.dx*p.dir<-0.15,dt)){}
+  else if(Math.abs(p.vx)>Math.max(0.2,Math.abs(p.vy)*0.25))p.dir=Math.sign(p.vx);
   else if(Math.abs(inp.dx)>0.15)p.dir=Math.sign(inp.dx);
   cs.dirChangeT+=dt; if(cs.dirChangeT>MOVEMENT.dribbleWindow)cs.dirChanges=0;
   p.state=moving?'run':'idle';
@@ -2482,14 +2608,14 @@ function updateControlled(p,inp,dt,cs=ctrl1){
       }
     } else if(cs.kickCharge<SHOT_INPUT.tap&&!cs.tapOver){
       cs.kickState='tapped';cs.tapT=0;
-    } else if(p.move?.skill&&p.move.t<0.8){   // let go in the middle of a chop: he finishes the cut, then hits it
+    } else if(p.move?.skill&&p.move.t<0.92){   // let go in the middle of a chop: he finishes the cut, then hits it
     } else {
       // Release — fire!
       const power=cs.kickCharge; p._aimY=cs.aimY; p.placed=false; cs.kickState='idle';cs.kickCharge=0;
       const T=technique(p,power,inp.aimActive?inp.aimDy:inp.dy);
-      startAct(p,'shoot',{x:p.team==='home'?PX+PW:PX,y:MY+clamp((inp.aimActive?inp.aimDy:inp.dy)*1.25,-1,1)*GH*0.39},()=>{
+      takeShot(p,T,{x:p.team==='home'?PX+PW:PX,y:MY+clamp((inp.aimActive?inp.aimDy:inp.dy)*1.25,-1,1)*GH*0.39},()=>{
       ball.owner=null; lastKicker=p;
-      const shot=planShot(p,inp,power,Math.random()+Math.random()-1);
+      const shot=planShot(p,inp,power,Math.random()+Math.random()-1,0,null,T);
       const {vx:bx,vy:by}=shot;
       Object.assign(ball,shot);
       ballTrail.length=0;
@@ -2506,22 +2632,24 @@ function updateControlled(p,inp,dt,cs=ctrl1){
         const far=Math.hypot((p.team==='home'?PX+PW:PX)-p.x,MY-p.y);
         ball.onFire=false; ball.isCurveShot=false;
         burst(p,'longShot',Math.atan2(by,bx));
-        ball.bypassesKeeper=beatsKeeper(p,lerp(...POWER.drive.beats,clamp((far-120)/180,0,1))*staminaEffectiveness);
+        ball.bypassesKeeper=beatsKeeper(p,(lerp(...POWER.drive.beats,clamp((far-120)/180,0,1))+(T.name==='knuckle'?SHOTS.beats.knuckle:0))*staminaEffectiveness);
         p.stamina=Math.max(0,p.stamina-18);
-        showCallout(far>190?'LONG RANGER!':'THUNDERBOLT!',p.x,p.y-28); addShake(FX.tackleShake);
+        showCallout(T.name==='knuckle'?'KNUCKLEBALL!':far>190?'LONG RANGER!':'THUNDERBOLT!',p.x,p.y-28); addShake(FX.tackleShake);
       } else if(power >= 0.5) {
         ball.onFire = false;
-        ball.isCurveShot = true;
-        burst(p,'curve',Math.atan2(by,bx));
+        ball.isCurveShot = !!T.bend;
+        burst(p,T.bend?'curve':'shot',Math.atan2(by,bx));
         ball.bypassesKeeper = beatsKeeper(p,BALANCE.gk.curveBeats*staminaEffectiveness);
         p.stamina = Math.max(0, p.stamina - 15);
-        showCallout('CURVE SHOT! 🌀', p.x, p.y-28);
+        showCallout(T.bend?'CURVE SHOT! 🌀':T.name==='dip'?'DIPPING SHOT!':'NEAR POST!', p.x, p.y-28);
       } else {
         ball.onFire = false;
         ball.isCurveShot = false;
-        ball.bypassesKeeper = false;
+        ball.bypassesKeeper = ball.skim>0&&beatsKeeper(p,SHOTS.beats.skim*staminaEffectiveness);
+        if(ball.skim)showCallout('SKIDDER!',p.x,p.y-28);
         burst(p,'shot',Math.atan2(by,bx));
       }
+      if(power>=0.5)addHitStop(1);   // boot through ball: a beat you can feel
       p.kickCD=CH.kickCooldown; p.state='kick';
       spawnSparks(p.x+p.dir*8,p.y,'kick',Math.floor(power*12)+4);
       lastShotPower=(power > 1.0 && p.fireball);
@@ -2533,7 +2661,7 @@ function updateControlled(p,inp,dt,cs=ctrl1){
       else{rumbleTap();sndTap();}
       if(devStats)devStats.shots[p.team==='home'?0:1]++;
       if(T.cut)showCallout('CHOP AND SHOOT!',p.x,p.y-46,55); else if(T.name==='trivela')showCallout('OUTSIDE OF THE BOOT!',p.x,p.y-40,50); else if(T.left&&power>=0.5)showCallout('LEFT FOOT!',p.x,p.y-40,45);
-      },p._speed>0.8?6:4); p.act.anim=T.anim; p.act.shot=true;
+      });
     }
   }
   // Tap kick loose ball
@@ -2570,6 +2698,7 @@ function updateControlled(p,inp,dt,cs=ctrl1){
 // ── TRAJECTORY ARC ────────────────────────────────────────────────────────────
 // A touch every 16 pitch units. Distance drives cadence, speed drives lift.
 function reachOf(a){
+  if(a.spec)return lerp(SHOTS.ballAt.start,(a.anim.endsWith('L')?SHOTS.ballAtFar:SHOTS.ballAt)[a.spec.strike],clamp(a.t/a.spec.hit,0,1));
   const path=ACTS[a.name].reach; if(!path)return 10;
   const t=a.t/ACTS[a.name].frames, i=path.findIndex(k=>k[0]>=t); if(i<1)return path[i<0?path.length-1:0][1];
   return lerp(path[i-1][1],path[i][1],(t-path[i-1][0])/(path[i][0]-path[i-1][0]));
@@ -2580,7 +2709,13 @@ function dribble(b,p,dt){
   }
   if(p.act&&!p.act.done&&p.act.face){   // set in front of the kicking foot
     const[ux,uy]=p.act.face, k=1-Math.pow(0.72,dt), ox=b.x, r=reachOf(p.act);
-    b.x=clamp(b.x+(p.x+ux*r-b.x)*k,PX+BRAD,PX+PW-BRAD);b.y=clamp(b.y+(p.y+4+uy*r*0.7-b.y)*k,PY+BRAD,PY+PH-BRAD);
+    let ex=p.x+ux*r-b.x, ey=p.y+(p.act.spec&&p.act.anim.endsWith('L')?3:4)+uy*r*0.7-b.y;   // the far foot is a touch higher up the screen
+
+    if(fxT-(p.chopAt??-99)<45){   // out of a chop he steps round to the ball, it does not come back to him
+      const g=1-Math.pow(0.8,dt), step=Math.min(g*0.75,1.3*dt/(Math.hypot(ex,ey)||1)); p.x-=ex*step; p.y-=ey*step; ex*=0.25; ey*=0.25;
+      b.x=clamp(b.x+ex*g,PX+BRAD,PX+PW-BRAD);b.y=clamp(b.y+ey*g,PY+BRAD,PY+PH-BRAD);
+    }else{
+    b.x=clamp(b.x+ex*k,PX+BRAD,PX+PW-BRAD);b.y=clamp(b.y+ey*k,PY+BRAD,PY+PH-BRAD);}
     b.spin+=(b.x-ox)*0.25;b.z=0;b.vx=b.vy=b.vz=0;b.carrier=p;b.lastX=p.x;b.lastY=p.y;b.stride=0;return;
   }
   if(p.move){moveBall(b,p);return;}
@@ -2596,11 +2731,13 @@ function dribble(b,p,dt){
   const lift=reduceMotion.matches?0.65:1;
   if(moving&&b.stride<previous)b.squash=0.16*speed;
   const reach=hop*(1+speed*2.5)*lift;
-  b.x=clamp(p.x+p.dir*6+(moving?dx/travel*reach:0),PX+BRAD,PX+PW-BRAD);
+  const up=clamp(-p.vy/(Math.hypot(p.vx,p.vy)||1),0,1);   // running up the screen it sits wider, clear of his legs
+  b.side=same&&b.side!=null?b.side+(p.dir-b.side)*(1-Math.pow(0.84,dt)):p.dir;   // turning round, he rolls it across with him
+  b.x=clamp(p.x+b.side*(6+3*up)+(moving?dx/travel*reach:0),PX+BRAD,PX+PW-BRAD);
   b.y=clamp(p.y+2+(moving?dy/travel*reach:0),PY+BRAD,PY+PH-BRAD);
   b.z=hop*(1.2+3.2*speed)*lift;
   b.spin+=p.dir*travel*0.25;
-  const off=p.moveOff, k=off?(fxT-off[2])/10:1;   // out of a move it rolls back to his feet, no jump
+  const off=p.moveOff, u=off?clamp((fxT-off[2])/16,0,1):1, k=u*u*(3-2*u);   // out of a move it rolls back to his feet, no jump
   if(k<1){b.x=clamp(lerp(p.x+off[0],b.x,k),PX+BRAD,PX+PW-BRAD);b.y=clamp(lerp(p.y+off[1],b.y,k),PY+BRAD,PY+PH-BRAD);}
   b.vx=b.vy=b.vz=0;
 }
@@ -2625,35 +2762,40 @@ const inDrive=(p,power)=>{const[a,b]=driveZone(p);return power>=a&&power<=b;};
 function technique(p,power,ay=0){
   const side=p.team==='home'?1:-1, goalX=side>0?PX+PW:PX, on=p.vx*side, across=p.vy, foes=p.team==='home'?away:home;
   const cut=fxT-(p.chopAt??-99)<45;   // chopped to his right with the left: hit it with the right, and the other way round
-  const near=cut?(p.chopTo>0)===(side>0):Math.abs(across)>0.4?across>0:(p._aimY??0)<=8, natural=near?-1:1, crowded=power<0.5&&foes.some(o=>o.role!=='gk'&&dst(o,p)<30);
-  const out=!cut&&power>=0.5&&Math.abs(across)>0.5&&Math.abs(ay)>0.45&&Math.sign(ay)===-Math.sign(across)*1&&on>0.4;
-  const anim=power>0.95||inDrive(p,power)?'blast':power>=0.5?(out?'trivela':'curl'):crowded?'poke':power<SHOT_INPUT.placed&&Math.hypot(goalX-p.x,MY-p.y)<SHOT_INPUT.placedRange?'pass':'kick';
+  // From up the pitch (away from us) his near foot opens him up to the far post, from down the pitch the far one does. In front of goal, whichever side he aims.
+  const wide=p.y-MY, near=cut?(p.chopTo>0)===(side>0):Math.abs(across)>0.4?across>0:Math.abs(wide)>SHOTS.nearPost.wide?wide<0:(p._aimY??0)<=8, natural=near?-1:1, crowded=power<0.5&&foes.some(o=>o.role!=='gk'&&dst(o,p)<30);
+  const out=!cut&&power>=0.5&&Math.abs(across)>0.3&&Math.abs(ay)>0.45&&Math.sign(ay)===-Math.sign(across)*1&&on>0.4;
+  const far=Math.hypot(goalX-p.x,MY-p.y), straight=Math.abs(across)<0.6&&Math.abs(ay)<0.35;
+  const tight=Math.abs(wide)>SHOTS.nearPost.wide&&Math.atan2(Math.abs(wide),Math.abs(goalX-p.x))>SHOTS.nearPost.angle&&ay*wide>0.15*Math.abs(wide);
+  const anim=power>0.95||inDrive(p,power)?(far>170&&straight&&!p.fireball?'knuckle':'blast'):power>=0.5?(tight?'kick':out?'trivela':straight&&!cut&&far>110?'dip':'curl')
+    :crowded?'poke':power<SHOT_INPUT.placed&&far<SHOT_INPUT.placedRange?'placed':on>0.7?'skim':'kick';
   return{anim:anim+(near?'':'L'),name:anim,left:near===(side<0),cut,bend:anim==='curl'?natural:anim==='trivela'?-natural*0.85:0,
-    rise:on<-0.1?1.35:on>1.2?0.8:1, pace:(on>1.2?1.05:on<-0.1?0.9:1)*(anim==='poke'?1.08:1), err:(on<-0.1?1.35:1)*(cut?0.75:1)};
+    rise:anim==='placed'?0.3:on<-0.1?1.35:on>1.2?0.8:1, pace:(on>1.2?1.05:on<-0.1?0.9:1)*(anim==='poke'?1.08:1), err:(on<-0.1?1.35:1)*(cut?0.75:1)};
 }
 // error is sampled only at release. The guide uses the centre of the spread.
-function planShot(p,inp,power,error=0,lift=0,style=null){   // style: a first-time finish {pace, height}
+function planShot(p,inp,power,error=0,lift=0,style=null,strike=null){   // style: a first-time finish {pace, height}. strike: the technique he has already committed to
   const side=p.team==='home'?1:-1, goalX=side>0?PX+PW:PX;
   const {x,y}=ball;
   const drive=!style&&inDrive(p,power), D=POWER.drive;
-  const {range,angle,spread:wild}=shotDifficulty(p,x,y,goalX,power), T=style?null:technique(p,power,inp.aimActive?inp.aimDy:inp.dy), spread=(drive?wild*D.spread:wild)*(T?.err??1);
+  const {range,angle,spread:wild}=shotDifficulty(p,x,y,goalX,power), T=style?null:strike??technique(p,power,inp.aimActive?inp.aimDy:inp.dy), spread=(drive?wild*D.spread:wild)*(T?.err??1);
   const ax=inp.aimActive?inp.aimDx:inp.dx, ay=inp.aimActive?inp.aimDy:inp.dy;
   const manual=inp.freeAim||ax*side< -0.2;
   // No up or down on the stick: straight ahead, if that is on target
   const targetY=Math.abs(ay)<0.15?clamp(y,MY-GH*0.34,MY+GH*0.34):MY+clamp(ay*1.25,-1,1)*GH*(style?.corner??(drive?D.corner:0.39));
   const [ux,uy]=manual?nrm(ax,ay):nrm(goalX-x,targetY-y);
-  const fire=power>1&&p.fireball, curve=!fire&&!drive&&!style&&power>=0.5;
+  const fire=power>1&&p.fireball, curve=!!T?.bend&&!fire&&!drive;
   const energy=0.78+0.22*clamp(p.stamina/100,0,1);
   const speed=energy*rate(p,'shotPower')*(fire?SKILLS.powerShot.velocity*(1.25+0.35*(power-1)):
     lerp(POWER.charge.minVelocity,POWER.charge.maxVelocity,power)*(1+0.18*power+0.08*range)*(drive?D.pace+D.farPace*range:style?style.pace:1))*(T?.pace??1);
   const distance=Math.hypot(goalX-x,targetY-y);
   // Compensate for the decaying spin so the bend finishes near the intended target.
-  const bend=curve&&!manual?(T.bend||Math.sign(targetY-y)||side)*(0.10+0.08*angle+0.06*power):0;
+  const bend=curve&&!manual?T.bend*(0.10+0.08*angle+0.06*power)*SHOTS.curl:0;
   const heading=Math.atan2(uy,ux)+spread*error;
   const vx=Math.cos(heading)*speed;
   const z=style?Math.max(1,ball.z):1+power*1.7, height=(style?style.height:drive?lerp(...D.height,range):lerp(...SHOT_HEIGHT.charge,Math.min(1,power))*T.rise)+lift*spread*distance*SHOT_HEIGHT.error;   // hold longer = higher
   const shot={x,y,vx,vy:Math.sin(heading)*speed,z,vz:manual?0.28+power*(0.72+range*0.85+angle*0.22):liftFor(distance,speed,z,Math.max(1,height)),
-    curveForce:bend,isCurveShot:curve,onFire:fire,spin:ball.spin,spread};
+    curveForce:bend,isCurveShot:curve,onFire:fire,spin:ball.spin,spread,kind:null,dip:0,wobble:0,skim:0};
+  if(T&&!fire&&!manual)shapeFlight(shot,T.name,distance,speed,Math.max(1,height));
   // Start a curling shot wide enough that the bend brings it back to where it was aimed
   const wantY=y+Math.tan(heading)*(goalX-x);
   for(let n=0;n<3&&bend;n++){
@@ -2668,7 +2810,7 @@ function planShot(p,inp,power,error=0,lift=0,style=null){   // style: a first-ti
 // The path of a charging shot, worked out on the flat pitch before the picture is leaned
 function shotGuide(p,inp,cs){
   if(cs.kickState!=='charging'||cs.kickCharge<0.01||ball.owner!==p)return null;
-  const sim=planShot(p,inp,cs.kickCharge), pts=[];
+  const sim=planShot(p,inp,cs.kickCharge), pts=[]; sim.wobble=0;
   for(let i=0;i<72;i++){
     advanceFlight(sim,1,false);
     if(sim.x<PX||sim.x>PX+PW||sim.y<PY||sim.y>PY+PH)break;
@@ -2860,6 +3002,10 @@ function drawShotWake(){
     ?['#872e22','#e84b22','#ffad32','#fff0a0']
     :ball.isCurveShot
       ?['#223b8c','#2877d1','#42d5ee','#c3ffff']
+    :ball.kind==='dip'
+      ?['#2c6b2f','#4fb04a','#b6f07a','#f2ffd0']
+    :ball.kind==='knuckle'
+      ?['#5b5f73','#9aa0b8','#dfe4f2','#ffffff']
       :['#6d5a32','#c28b35','#fff0a0','#ffffff'];
   const tile=3;
   const pixel=(x,y,size,color,alpha)=>{
@@ -2872,6 +3018,7 @@ function drawShotWake(){
     const a=ballTrail[i-1],b=ballTrail[i],k=i/(ballTrail.length-1);
     const dx=b.x-a.x, dy=b.y-a.y, len=Math.hypot(dx,dy);
     if(!len||len>45)continue;
+    if(ball.kind==='knuckle'&&i%3===0)continue;   // broken puffs, no clean line
     const steps=Math.max(1,Math.ceil(len/4));
     const alpha=0.24+0.68*k;
     for(let n=0;n<=steps;n++){
@@ -3029,7 +3176,7 @@ function goalFrame(bx,by,bz){
   const into=ball.vx*nx+(post?ball.vy:ball.vz)*off;
   ball.x=face; ball.y=MY+y; ball.z=Math.max(0,z);
   if(into<0){ball.vx-=(1+S.bounce)*into*nx;if(post)ball.vy-=(1+S.bounce)*into*off;else ball.vz=Math.min(2.6,ball.vz-(1+S.bounce)*into*off);}
-  ball.curveForce=0; ball.shielded=ball.bypassesKeeper=false; ball.woodT=fxT+5; ball.wood=post?'POST':'BAR';
+  settle(ball); ball.shielded=ball.bypassesKeeper=false; ball.woodT=fxT+5; ball.wood=post?'POST':'BAR';
   rattle(side,y,z,speed*0.22);
   if(speed<1.5)return;
   sndWoodwork(speed); addShake(Math.min(3,speed*0.3)); rumbleWall();
@@ -3056,7 +3203,8 @@ function updateBallTrail(){
   const sp=Math.hypot(ball.vx,ball.vy);
   if(!ball.owner&&sp>3.5)ballTrail.push({x:ball.x,y:ball.y-ball.z,sp});
   else if(ballTrail.length)ballTrail.shift();
-  while(ballTrail.length>8)ballTrail.shift();
+  const keep=ball.kind==='curl'||ball.kind==='trivela'||ball.kind==='dip'?13:ball.kind==='knuckle'?11:8;   // long enough to see the bend
+  while(ballTrail.length>keep)ballTrail.shift();
 }
 function drawBallTrail(){
   if(!reduceMotion.matches&&!ball.owner&&ballTrail.length>1){
@@ -3193,10 +3341,10 @@ function startCareerMatch(club,rival){
 CAREER.init({
   play:startCareerMatch, tap:sndTap, sound:sndNiceShot, mood:sndMood,
   quick(h,a,two){p1TeamIdx=h;p2TeamIdx=a;gameMode=two?'pvp':'vsAI';startMatchFromMenu();},
-  view:nextView,
+  view:nextView, replays:TAPE.toggle,
   resume(){paused=false;ctrl1.prevKickHeld=true;stopRetroMusic();},   // the confirm press must not start a shot
   quit(){paused=false;if(gameMode==='league')handleMatchEnd(true);else{menuState='menu';CAREER.show('menu');resetDevStats();}},
-  info:()=>({home:matchHomeDef.name,away:matchAwayDef.name,score,career:gameMode==='league',touch:isTouchDevice&&!gpName,view:viewName(),
+  info:()=>({home:matchHomeDef.name,away:matchAwayDef.name,score,career:gameMode==='league',touch:isTouchDevice&&!gpName,view:viewName(),replays:TAPE.wanted(),
     install:isTouchDevice&&!canFullscreen()&&!onHomeScreen()}),
 });
 CAREER.show('title');
@@ -3212,7 +3360,7 @@ cv.addEventListener('pointermove',e=>{
   cv.style.cursor=viewHover?'pointer':'';
 });
 let endTap=false;   // full time: a touch anywhere, on a button or not, moves on
-addEventListener('pointerdown',()=>{if(menuState==='match'&&phase==='end'&&!paused)endTap=true;},true);
+addEventListener('pointerdown',()=>{if(menuState==='match'&&(phase==='end'||TAPE.playing())&&!paused)endTap=true;},true);
 cv.addEventListener('pointerdown',e=>{if(onPages()){unlockAudio();careerPointer(e,true);}else if(onViewLabel(e))nextView();});
 function careerPointer(e,down){const b=cv.getBoundingClientRect();CAREER.pointAt((e.clientX-b.left)*cv.width/b.width,(e.clientY-b.top)*cv.height/b.height,down);}
 function handleMatchEnd(quit=false){
@@ -3233,10 +3381,10 @@ let lastTS=0;
 function loop(ts){
   requestAnimationFrame(loop);
   checkSize();
-  const dt=Math.min((ts-lastTS)/16.67,4);
+  const dt=clamp((ts-lastTS)/16.67,0,4);
   lastTS=ts;
   const inp=readInput();
-  setTouchMode(onPages()?(CAREER.open()?'front':'tap'):phase==='end'?'menu':'play',   // at full time X must be OK, whoever had the ball
+  setTouchMode(onPages()?(CAREER.open()?'front':'tap'):TAPE.playing()?'tap':phase==='end'?'menu':'play',   // at full time X must be OK, whoever had the ball
     menuState==='match'&&ball?{mine:ball.owner?.team==='home'||!ball.owner&&ball.passTo?.team==='home'||lastPass?.p.team==='home'&&!ball.owner&&lastPass.kind==='pass'&&(ctrl1.passT??99)<PASS_INPUT.late,theirs:ball.owner?.team==='away'}:null);
   // Music on entering any menu (title on load, or back from a match)
   const inMenu=menuState!=='match';
@@ -3252,6 +3400,7 @@ function loop(ts){
   if(viewBtn&&!viewHeld)nextView();
   viewHeld=viewBtn;
   const okTap=presses.size>0||endTap||inp.pausePressed||inp.passPressed||inp.tacklePressed;presses.clear();endTap=false;   // only read at full time
+  if(TAPE.playing()){runReplay(dt,okTap||inp.kickHeld&&!ctrl1.prevKickHeld);ctrl1.prevKickHeld=inp.kickHeld;return;}
   // Slow-motion decay
   if(slowMoTimer>0)slowMoTimer=Math.max(0,slowMoTimer-dt);
   const SM=BALANCE.slowMo;
@@ -3423,9 +3572,10 @@ function loop(ts){
   for(const p of all){
     if(!ballDrawn&&!held&&ball.y+3<p.y+6){drawMatchBall();ballDrawn=true;}
     drawFootballer(p);
-    if(held&&ball.owner===p){const q=heldBall(p);RETRO.drawBall(cx,q.x,q.y,q.z,0);ballDrawn=true;}
+    if(held&&ball.owner===p){const q=heldBall(p);ball.shot=[q.x,q.y,q.z,0,false];RETRO.drawBall(cx,...ball.shot);ballDrawn=true;}
   }
   if(!ballDrawn)drawMatchBall();
+  if((phase==='play'||phase==='goal')&&!drop&&!cpuTestMode){const men=[...home,...away];TAPE.record(physDt*(netSlow>0?NET.slow.factor:1),men.map(p=>p._shot),ball.shot,ball.owner?men.indexOf(ball.owner):-1);}
   for(const p of all)drawPlayerTags(p);
   drawMatchup();
   // One or two voices at a time: the scorer or keeper, plus one rival
@@ -3444,7 +3594,14 @@ function loop(ts){
   cx.setTransform(1,0,0,1,0,0);
 }
 function drawHud(W,H){
-
+  drawWeather(W,H);
+  drawConfetti(W,H);
+  drawUI(W,H);
+  if(phase!=='end')drawCutscene(W,H);
+  drawCommentary(W,H);
+  if(lightningT>0){cx.fillStyle=`rgba(235,240,255,${(lightningT%6>2?0.45:0.15)*lightningT/12})`;cx.fillRect(0,0,W,H);}
+}
+function drawWeather(W,H){
   // ── Weather ───────────────────────────────────────────────────────────────
   if(weatherMode==='rain'){
     const R=BALANCE.weather.rain;
@@ -3468,16 +3625,50 @@ function drawHud(W,H){
       cx.fillRect(Math.round(f.x/LW*W),Math.round(f.y/LH*H),d,d);
     }
   }
-  drawConfetti(W,H);
-  drawUI(W,H);
-  if(phase!=='end')drawCutscene(W,H);
-  drawCommentary(W,H);
-  if(lightningT>0){cx.fillStyle=`rgba(235,240,255,${(lightningT%6>2?0.45:0.15)*lightningT/12})`;cx.fillRect(0,0,W,H);}
+}
+// ── GOAL REPLAY ───────────────────────────────────────────────────────────────
+// Paints what replay.js has on tape: the same pitch and sprites, a closer camera that glides after the ball, and TV bars.
+function runReplay(dt,skip){
+  tickFx(dt); tickCommentary(dt); tickCrowd(ball.x,PX,PW,phase); updateWeather(dt);
+  if(TAPE.tick(dt,skip))return;
+  const R=TAPE.picture(), {past,y0,y1}=CANVAS.bounds, base=baseScale(), info=R.info;
+  artScale=cv.height/info.view;
+  const[W,H]=beginArt(artScale), x0=RETRO.lean(PX,R.look[1])-past, x1=RETRO.lean(PX+PW,R.look[1])+past;
+  camX=camFX=W>=x1-x0?MX:clamp(R.look[0],x0+W/2,x1-W/2); camY=camFY=H>=y1-y0?(y0+y1)/2:clamp(R.look[1]-8,y0+H/2,y1-H/2);
+  const left=Math.round(camX-W/2), top=Math.round(camY-H/2), [bx,by,bz]=R.ball;
+  cx.save();cx.translate(-left,-top);
+  cx.drawImage(pitchBg,RETRO.WORLD.x0,RETRO.WORLD.y0); cx.drawImage(wearC,RETRO.WORLD.x0,0);
+  for(const sp of snowPiles)RETRO.ellipse(cx,RETRO.lean(sp.x,sp.y),sp.y,sp.r*2.4,sp.r*0.7,'rgba(226,240,255,0.6)');
+  RETRO.drawCrowd(cx,fxT,()=>0.35,null,{x0:left,y0:top,x1:left+W,y1:top+H}); RETRO.drawBoards(cx,fxT,null); RETRO.drawExtras(cx,fxT); drawManagers();
+  const paintBall=()=>RETRO.drawBall(cx,...R.ball), side=bx<RETRO.lean(PX,by)?-1:bx>RETRO.lean(PX+PW,by)?1:0;
+  for(const s of [-1,1])drawGoal(cx,s,false,s===side?paintBall:null);
+  let ballDrawn=side!==0; const keeper=R.men[R.own]?.[1].startsWith('hold')?R.men[R.own]:null;
+  for(const m of [...R.men].sort((a,b)=>a[4]-b[4])){
+    if(!ballDrawn&&!keeper&&by+3<m[4]){paintBall();ballDrawn=true;}
+    RETRO.shadow(cx,m[3],m[4],shadowOf(m[1])); RETRO.sprite(cx,'small',...m);
+    if(m===keeper){paintBall();ballDrawn=true;}
+  }
+  if(!ballDrawn)paintBall();
+  cx.restore(); endArt(artScale);
+  cx.setTransform(base,0,0,base,0,0);
+  const w=Math.ceil(cv.width/base), h=Math.ceil(cv.height/base), gap=isTouchDevice?Math.round(w*0.07):8;   // clear of a phone's notch
+  drawWeather(w,h);
+  cx.fillStyle=RETRO.INK; cx.fillRect(0,0,w,18); cx.fillRect(0,h-18,w,18);
+  if(Math.floor(info.age/22)%2===0){cx.fillStyle='#ff4a3d';cx.fillRect(gap,6,6,6);}
+  RETRO.text(cx,'REPLAY',gap+11,5,'#fffdf2',{align:'left',out:null});
+  RETRO.text(cx,info.who,gap,h-13,'#ffe14a',{align:'left',out:null});
+  RETRO.text(cx,isTouchDevice&&!gpName?'TAP TO SKIP':'ANY BUTTON: SKIP',w-gap,h-13,'#8fa0c8',{align:'right',out:null});
+  if(R.cover>0&&!reduceMotion.matches){   // a slanted band in the scorers' colour sweeps across
+    const k=Math.min(1,R.cover), edge=Math.round((w+h+20)*k);
+    for(let y=0;y<h;y+=2){const x=R.closing?0:w-edge+Math.round((h-y)/2), n=R.closing?edge-Math.round(y/2):w-x; cx.fillStyle=info.colour; cx.fillRect(x,y,n,2); cx.fillStyle='#fffdf2'; cx.fillRect(R.closing?x+n:x-5,y,5,2);}
+  }
+  cx.setTransform(1,0,0,1,0,0);
 }
 function drawMatchBall(){
   // Nudge a dribbled ball clear of the bigger boots
-  const o=ball.owner;
-  RETRO.drawBall(cx,ball.x+(o?o.dir*4:0),ball.y+(o?4:0),ball.z,reduceMotion.matches?0:ball.spin,ball.onFire);
+  const o=ball.owner, chop=o?.move?.name==='chop', n=ball.nudge??=[0,0,fxT], k=1-Math.pow(0.8,clamp(fxT-n[2],0,10));   // eased, so it never jumps; none in a chop, where the foot meets the real ball
+  n[0]+=((o&&!chop?(ball.side??o.dir)*4:0)-n[0])*k; n[1]+=((o&&!chop?4:0)-n[1])*k; n[2]=fxT;
+  ball.shot=[ball.x+n[0],ball.y+n[1],ball.z,reduceMotion.matches?0:ball.spin,ball.onFire,ball.kind==='curl'||ball.kind==='trivela',ball.owner?0:ball.squash]; RETRO.drawBall(cx,...ball.shot);
 }
 RETRO.loadArt().catch(e=>console.error('Sprites failed to load:',e)).then(()=>{pitchBg=RETRO.buildPitch();requestAnimationFrame(loop);});
 </script>
