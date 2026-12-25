@@ -22,8 +22,8 @@ export function record(dt, men, ball, own) {
 }
 
 /** Cut the clip: the build-up, the skill if there was one, the strike, the net. False if there is nothing worth showing. */
-export function play(info, done) {
-  if (!on || goalAt < 0 || tape.length < 40) return false;
+export function play(info, done, always) {   // always: a friend's match, where the other phone decides
+  if (!on && !always || goalAt < 0 || tape.length < 40) return false;
   const last = tape.findLastIndex(f => f.t <= goalAt && f.own >= 0), hit = tape[Math.max(0, last)], who = hit.own;
   const skill = who < 0 ? [] : tape.filter(f => f.t <= hit.t && f.t > hit.t - REPLAY.skillWithin && REPLAY.skills.test(f.men[who][1]));
   const from = Math.max(tape[0].t, Math.min(hit.t - REPLAY.before, skill.length ? skill[0].t - 24 : Infinity)), end = Math.min(tape.at(-1).t, goalAt + REPLAY.after);

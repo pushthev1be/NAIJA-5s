@@ -1,5 +1,5 @@
 """Painted contact sheet of some animations: python preview.py small 8,0,16 idle_side,run_side out.png [scale] [every]
-Sheets are numbered build * 8 + hair. SPRITE_OUT overrides the atlas folder."""
+Sheets are numbered build * 14 + hair. SPRITE_OUT overrides the atlas folder."""
 import sys, json, os, numpy as np
 from PIL import Image
 D = os.environ.get('SPRITE_OUT') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'public', 'sprites', 'retro')

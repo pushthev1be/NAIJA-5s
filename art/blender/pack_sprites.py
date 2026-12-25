@@ -1,15 +1,17 @@
 """Raw Blender passes -> indexed sprite atlases in public/sprites/retro/.
 Atlas pixels hold data, not colour: R = part index * 12, G = shade band * 80 (0 dark, 1 mid, 2 light).
 Each animation is one strip trimmed to the space it uses; the JSON lists [x, y, frames, w, h, feet x, feet y].
-Sheets are numbered build * 8 + hair. Every sheet of a set shares one layout.
-  python art/blender/pack_sprites.py [small hero card coach] [--only walk,chop]   # --only: fresh renders of these, the rest from the current atlas"""
+Sheets are numbered build * 14 + hair. Every sheet of a set shares one layout. style-<name> sets (one star's way of running, numbered by hair) share styles.json.
+  python art/blender/pack_sprites.py [small hero card coach styles style-dart] [--only walk,chop]   # --only: fresh renders of these, the rest from the current atlas"""
 import sys, os, json, glob
 import numpy as np
 from PIL import Image
 HERE = os.path.dirname(os.path.abspath(__file__)); OUT = os.environ.get('SPRITE_OUT') or os.path.join(HERE, '..', '..', 'public', 'sprites', 'retro')
 os.makedirs(OUT, exist_ok=True)
 OUTLINE = 17
-WIDE, NARROW = ('dive', 'divelow', 'getup', 'slide', 'flip', 'knees', 'scissors', 'trip', 'rise', 'buckle', 'wrongfoot', 'palm', 'smother', 'hurdle', 'blast', 'blastL', 'curl', 'curlL', 'trivela', 'trivelaL', 'placed', 'placedL', 'poke', 'pokeL', 'knuckle', 'knuckleL', 'dip', 'dipL', 'skim', 'skimL', 'stride', 'strideL', 'skip', 'skipL', 'loop', 'loopL', 'snap', 'snapL', 'kick', 'kickL', 'chop', 'chopL'), .6
+from keeper import SIDEWAYS, FEET
+from styles import BUILD
+WIDE, NARROW = ('dive', 'divelow', 'getup', 'gkrise', 'gather', 'lunge', 'gkthrow', 'gkpunt', 'slide', 'flip', 'knees', 'scissors', 'trip', 'rise', 'buckle', 'wrongfoot', 'palm', 'smother', 'hurdle', 'blast', 'blastL', 'curl', 'curlL', 'trivela', 'trivelaL', 'placed', 'placedL', 'poke', 'pokeL', 'knuckle', 'knuckleL', 'dip', 'dipL', 'skim', 'skimL', 'stride', 'strideL', 'skip', 'skipL', 'loop', 'loopL', 'snap', 'snapL', 'kick', 'kickL', 'chop', 'chopL'), .6
 CELL = {'small': (104, 88, 66), 'hero': (200, 176, 142), 'card': (88, 88, 120), 'coach': (88, 88, 120)}    # w, h, feet; keep in step with footballer.py
 L = (40, 145, 250)
 LUT = np.digitize(np.arange(256), [92, 197]).astype(np.uint8)          # channel value -> nearest of the three levels
@@ -34,8 +36,8 @@ def frames(job):
     out = np.zeros((h, w, 4), np.uint8); out[..., 0] = win * 12; out[..., 1] = band * 80; out[..., 3] = (win > 0) * 255
     return out
 def pack(name, only=None):
-    w, h, foot = CELL[name]; root = f'{HERE}/raw/{name}'; sheets = sorted(map(int, os.listdir(root)))
-    old = json.load(open(f'{OUT}/{name}.json'))['anims'] if only else {}
+    style, name0 = name.startswith('style-'), name; name = 'small' if style else name; w, h, foot = CELL[name]; root = f"{os.environ.get('RAW_DIR') or HERE + '/raw'}/{name0}"; sheets = sorted(map(int, os.listdir(root)))
+    old = json.load(open(f'{OUT}/{name}.json'))['anims'] if only and not style else {}
     smp = np.concatenate([(lambda s: s[..., 0][s[..., 1] > 128])(np.array(Image.open(f).convert('LA'))) for f in glob.glob(f'{root}/{sheets[0]}/idle_*_sh.png')])
     lo, hi = np.percentile(smp, [30, 80]); anims = sorted(os.path.basename(f)[:-7] for f in glob.glob(f'{root}/{sheets[0]}/*_id.png'))
     if only: anims = [a for a in anims if a.split('_')[0] in only]; have = [np.array(Image.open(f'{OUT}/{name}-{s}.png')) for s in sheets]
@@ -46,8 +48,9 @@ def pack(name, only=None):
         used = np.any([c[..., 3].any(0) for c in cells], 0); ys, xs = np.where(used.any(1))[0], np.where(used.any(0))[0]
         x0, x1, y0, y1 = xs[0], xs[-1] + 1, ys[0], ys[-1] + 1
         strips[a] = [np.concatenate(list(c[:, y0:y1, x0:x1]), 1) for c in cells]
-        meta[a] = [0, 0, len(cells[0]), int(x1 - x0), int(y1 - y0), int(cw // 2 - x0), int(foot - y0)]
-    for a in set(old) - set(meta): x, y, n, fw, fh, *_ = meta[a] = old[a]; strips[a] = [o[y:y + fh, x:x + n * fw].copy() for o in have]; meta[a] = [0, 0, *old[a][2:]]
+        meta[a] = [0, 0, len(cells[0]), int(x1 - x0), int(y1 - y0), int(cw // 2 - x0), int((FEET[a.split('_')[1]] if name == 'small' and a.split('_')[0] in SIDEWAYS else foot) - y0)]
+    gone = {f'{a}_side' for a in SIDEWAYS} if name == 'small' else set()      # no longer drawn
+    for a in set(old) - set(meta) - gone: x, y, n, fw, fh, *_ = meta[a] = old[a]; strips[a] = [o[y:y + fh, x:x + n * fw].copy() for o in have]; meta[a] = [0, 0, *old[a][2:]]
     anims = list(meta)
     W = max(max(m[2] * m[3] for m in meta.values()), 1024 if len(anims) > 1 else 0); x = y = row = 0
     for a in sorted(anims, key=lambda a: -meta[a][4]):             # shelves, tallest first
@@ -57,11 +60,16 @@ def pack(name, only=None):
     for i, s in enumerate(sheets):
         sheet = np.zeros((y + row, W, 4), np.uint8)
         for a, (sx, sy, n, fw, fh, *_) in meta.items(): sheet[sy:sy + fh, sx:sx + n * fw] = strips[a][i]
-        Image.fromarray(sheet).save(f'{OUT}/{name}-{s}.png', optimize=True)
-    json.dump(dict(anims=meta), open(f'{OUT}/{name}.json', 'w'), separators=(',', ':')); print(name, len(sheets), 'sheets', W, 'x', y + row, sum(m[2] for m in meta.values()), 'frames')
+        Image.fromarray(sheet).save(f'{OUT}/{name0}-{s}.png', optimize=True)
+    if style:
+        base = json.load(open(f'{OUT}/small.json'))['anims']; assert all(base[a][2] == m[2] for a, m in meta.items()), 'a style must keep the frame counts of the ordinary gaits'
+        f = f'{OUT}/styles.json'; have = json.load(open(f)) if os.path.exists(f) else {}; json.dump(have | {name0[6:]: meta}, open(f, 'w'), separators=(',', ':'))
+    else: json.dump(dict(anims=meta), open(f'{OUT}/{name}.json', 'w'), separators=(',', ':'))
+    print(name0, len(sheets), 'sheets', W, 'x', y + row, sum(m[2] for m in meta.values()), 'frames')
 
 if __name__ == '__main__':
     from multiprocessing import Pool
     with Pool(6) as pool:
         args = sys.argv[1:]; only = args.pop(args.index('--only') + 1).split(',') if '--only' in args else None
-        for name in [a for a in args if a != '--only'] or ['small', 'hero', 'card', 'coach']: pack(name, only)
+        for name in [a for a in args if a != '--only'] or ['small', 'hero', 'card', 'coach', 'styles']:
+            for n in ['style-' + k for k in BUILD] if name == 'styles' else [name]: pack(n, only)

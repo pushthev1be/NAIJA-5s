@@ -4,6 +4,7 @@
 //  hold part numbers and shade bands, not colours, so any kit is painted on here.
 //  Everything draws at 1 unit = 1 art pixel; index.html scales the result up.
 // ═══════════════════════════════════════════════════════════════════════════
+import { STYLES, styleOf } from './signatures.js';
 import { PITCH, CANVAS } from './game.config.js';
 
 const { x: PX, y: PY, w: PW, h: PH, midX: MX, midY: MY } = PITCH;
@@ -26,60 +27,89 @@ const rnd = seed => () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 
 // ── ATLASES ───────────────────────────────────────────────────────────────────
 const atlas = {};
-const loadImage = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('missing ' + src)); i.src = src; });
+const loadImage = async src => {
+  const r = await fetch(src); if (!r.ok) throw new Error('missing ' + src);
+  return createImageBitmap(await r.blob());   // unpacked off the main thread
+};
 // One byte per pixel (part * 3 + shade, 0 = empty) instead of a canvas per sheet: phones close pages that hold too much canvas.
-let reader = null;
-function indexed(img) {
-  const w = img.width, h = img.height, out = new Uint8Array(w * h), ROWS = 256;
+// Read a few rows at a time, one sheet after another: a match opens while this goes on and must not stutter.
+let reader = null, reading = Promise.resolve();
+const breathe = () => new Promise(r => setTimeout(r));
+const indexed = img => reading = reading.catch(() => {}).then(async () => {
+  const w = img.width, h = img.height, out = new Uint8Array(w * h), ROWS = 64; let since = performance.now();
   reader ??= mkCanvas(1, 1).getContext('2d', { willReadFrequently: true });
-  reader.canvas.width = w; reader.canvas.height = ROWS;
   for (let y = 0; y < h; y += ROWS) {
-    const n = Math.min(ROWS, h - y); reader.clearRect(0, 0, w, ROWS); reader.drawImage(img, 0, -y);
+    if (performance.now() - since > 5) { await breathe(); since = performance.now(); }
+    if (reader.canvas.width !== w || reader.canvas.height !== ROWS) { reader.canvas.width = w; reader.canvas.height = ROWS; }
+    const n = Math.min(ROWS, h - y); reader.clearRect(0, 0, w, ROWS); reader.drawImage(img, 0, y, w, n, 0, 0, w, n);
     const q = reader.getImageData(0, 0, w, n).data;
     for (let k = 0, o = y * w; k < q.length; k += 4, o++) if (q[k + 3]) out[o] = Math.round(q[k] / 12) * 3 + Math.round(q[k + 1] / 80);
   }
-  return { w, px: out };
+  img.close?.(); return { w, px: out };
+});
+// Card and staff portraits load at once. Match and cutscene sheets (one per head and build) and the star runs (one per head and
+// style) load when somebody needs them: all of them together would be far too much for a phone.
+const FANS = [[0, 1], [1, 1], [2, 1], [3, 1], [6, 1], [7, 1], [0, 0], [3, 2]];        // [hair, build] of the crowd, always loaded
+const sheetNo = lk => lk.build * HEADS + lk.hair, asking = new Map();
+function fetchSheet(set, no) {
+  const A = atlas[set]; if (!A || A.sheets[no]) return Promise.resolve();
+  const src = `./sprites/retro/${set}-${no}.png`;
+  if (!asking.has(src)) asking.set(src, loadImage(src).then(indexed).then(sheet => { A.sheets[no] = sheet; }).catch(e => console.warn(e.message)).finally(() => asking.delete(src)));
+  return asking.get(src);
 }
 export async function loadArt() {
-  await Promise.all(['small', 'hero', 'card', 'coach'].map(async n => {
+  await Promise.all(['small', 'hero', 'card', 'coach', 'styles'].map(async n => {
     const meta = await (await fetch(`./sprites/retro/${n}.json`)).json();
-    meta.sheets = await Promise.all(Array.from({ length: { card: HEADS, coach: STAFF }[n] ?? HEADS * 3 }, async (_, h) => {
-      const img = await loadImage(`./sprites/retro/${n}-${h}.png`);
-      return indexed(img);
-    }));
-    atlas[n] = meta;
+    if (n === 'styles') { for (const k in meta) atlas['style-' + k] = { anims: meta[k], sheets: [] }; return; }
+    atlas[n] = { ...meta, sheets: [] };
+    await Promise.all((n === 'small' ? FANS.map(([hair, build]) => sheetNo({ hair, build })) : n === 'hero' ? [HEADS] : Array.from({ length: n === 'card' ? HEADS : STAFF }, (_, h) => h)).map(h => fetchSheet(n, h)));
   }));
   try { await Promise.race([document.fonts.load(`8px 'Press Start 2P'`), new Promise(r => setTimeout(r, 3000))]); } catch { /* falls back to monospace */ }
 }
+/** Get the sheets these looks need, and let go of the ones nobody does. */
+export function prepare(looks) {
+  const keep = new Map([['small', new Set(FANS.map(([hair, build]) => sheetNo({ hair, build })))], ['hero', new Set([HEADS])]]), want = (set, no) => (keep.get(set) ?? keep.set(set, new Set()).get(set)).add(no);
+  for (const lk of looks) { want('small', sheetNo(lk)); want('hero', sheetNo(lk)); if (lk.style) want('style-' + lk.style, lk.hair); }
+  for (const set in atlas) if (set !== 'card' && set !== 'coach') atlas[set].sheets.forEach((_, no) => { if (!keep.get(set)?.has(no)) delete atlas[set].sheets[no]; });
+  return Promise.all([...keep].flatMap(([set, nos]) => [...nos].map(no => fetchSheet(set, no))));
+}
 
 // ── LOOKS: who wears what ─────────────────────────────────────────────────────
-const SKIN = [.66, .78, .88, .96, 1.04, 1.16];
+const SKIN = [.58, .66, .76, .86, .94, 1.02, 1.09, 1.16];
 const HAIR = ['#17110f', '#17110f', '#221611', '#17110f', '#2c1a10', '#17110f', '#3a2012', '#17110f', '#c9952f', '#17110f', '#8a3a1c', '#17110f'];
-const HEADS = 8, STAFF = 7;       // player hairstyles and coach characters in the atlases
+const HEADS = 14, STAFF = 7;      // player hairstyles and coach characters in the atlases
 const scale = (h, f) => '#' + rgb(h).map(v => Math.min(255, Math.round(v * f)).toString(16).padStart(2, '0')).join('');
-const make = (hair, parts, build = 1) => ({ hair, parts, build, key: hair + '/' + build + parts.join('') });
+const make = (hair, parts, build = 1, style = null) => ({ hair, parts, build, style, key: hair + '/' + build + (style ?? '') + parts.join('') });
 // Part order matches PARTS in art/blender/footballer.py; the last entry is the outline.
 function look(hair, o) {
   const legs = o.legs ?? o.skin;
-  return make(hair, [o.skin, o.hairCol, o.shirt, o.trim, o.shorts, o.sock, o.boot ?? '#20232f', o.hand ?? o.skin, '#0c0a10', o.number ?? o.trim, legs, o.arm ?? o.skin, '#2b3040', o.glass ?? '#f2c033', o.beard ?? o.skin, o.band ?? o.hairCol, INK], o.build);   // no beard = skin, no band = hair
+  return make(hair, [o.skin, o.hairCol, o.shirt, o.trim, o.shorts, o.sock, o.boot ?? '#20232f', o.hand ?? o.skin, '#0c0a10', o.number ?? o.trim, legs, o.arm ?? o.skin, o.prop ?? '#2b3040', o.glass ?? '#f2c033', o.beard ?? o.skin, o.band ?? o.hairCol, INK], o.build, o.style);   // no beard = skin, no band = hair
 }
-// Height odds by position, in tenths: compact, standard (the rest are tall). Keepers and centre-backs are the big ones.
-const FRAME = { gk: [0, 2], cb: [0, 4], st: [2, 6], lb: [4, 9], rb: [4, 9], lw: [6, 9], rw: [6, 9], cm: [3, 8], lcm: [4, 9], rcm: [4, 9] };
-/** Height in cm and body build (0 compact, 1 standard, 2 tall). The same player always gets the same body. */
+/** Height in cm and body build (0 compact, 1 standard, 2 tall). His build goes with the way he runs, so it never changes. Keepers are the big ones. */
 export function physique(p) {
-  const h = hash('body' + String(p.name).toUpperCase()), [a, b] = FRAME[p.natural ?? p.role] ?? [3, 8], k = h % 10, build = k < a ? 0 : k < b ? 1 : 2;
+  const h = hash('body' + String(p.name).toUpperCase()), style = styleOf(p), k = h % 10, build = style ? STYLES[style].build : (p.natural ?? p.role) === 'gk' ? k < 2 ? 1 : 2 : k < 3 ? 0 : k < 8 ? 1 : 2;
   return { build, cm: [167, 176, 187][build] + (h >>> 5) % 9 };
 }
 const grassy = c => { const [r, g, b] = rgb(c); return g > r * 1.25 && g > b * 1.15; };   // green socks vanish into the pitch
-const lookCache = new Map();
+const lookCache = new Map(), faceOf = p => String(p.name).toUpperCase() + (p.face ?? p.role) + (p.alt || '');
+const features = p => { const h = hash(faceOf(p)); return { h, hair: (h >>> 4) % HEADS, skin: (h >>> 9) % SKIN.length, tint: (h >>> 13) % HAIR.length, beard: (h >>> 17) % 5 < 2 }; };
+const dyed = f => f.hair === 11 || lum(HAIR[f.tint]) > .25;
+/** No doubles: at most two of these players share a haircut, and those two differ in skin and beard. Bright hair stays rare. Settles p.alt for anyone who has none. */
+export function distinct(players) {
+  const seen = []; const clash = f => { const same = seen.filter(q => q.hair === f.hair); return same.length > 1 || dyed(f) && seen.filter(dyed).length * 7 >= players.length || same.some(q => Math.abs(q.skin - f.skin) < 2 || q.beard === f.beard); };
+  for (const p of players) if (p.alt != null) seen.push(features(p));
+  for (const p of players) if (p.alt == null) { p.alt = 0; for (let n = 0; n < 3000 && clash(features(p)); n++) p.alt++; seen.push(features(p)); }
+}
 export function playerLook(p, col) {
-  const id = [p.name, p.team, p.face ?? p.role, p.natural, col.shirt, col.gkShirt, col.shorts, col.skin].join();
+  const id = [p.name, p.team, p.face ?? p.role, p.natural, p.alt, p.star, col.shirt, col.gkShirt, col.shorts, col.skin].join();
   if (!lookCache.has(id)) {
-    const h = hash(String(p.name).toUpperCase() + (p.face ?? p.role)), gk = p.role === 'gk', shirt = gk ? col.gkShirt ?? col.shirt : col.shirt;
-    const trim = Math.abs(lum(col.shorts) - lum(shirt)) > .22 ? col.shorts : lum(shirt) > .5 ? '#1c1917' : '#f4f1e4';
-    const hairCol = HAIR[(h >>> 6) % 12], black = '#17110f';
-    lookCache.set(id, look(h % HEADS, { build: physique(p).build, skin: scale(col.skin, SKIN[(h >>> 3) % 6]), hairCol, beard: (h >>> 12) % 5 < 2 ? black : null, band: [null, null, trim, '#f4f1e4', shirt, black][(h >>> 15) % 6], shirt, trim, shorts: gk ? '#20232f' : col.shorts, sock: grassy(shirt) ? '#f4f1e4' : shirt,
-      hand: gk ? col.gloves ?? '#ffffff' : null, arm: gk ? shirt : null, boot: ['#ffffff', '#ffd23e', '#ff5a36', '#3fe0ff'][(h >>> 9) % 4] }));
+    const { h, hair, skin, tint, beard } = features(p), gk = p.role === 'gk', shirt = gk ? col.gkShirt ?? col.shirt : col.shirt, more = hash('kit' + faceOf(p)), odds = n => (more >>> n * 4) % 16;
+    const trim = Math.abs(lum(col.shorts) - lum(shirt)) > .22 ? col.shorts : lum(shirt) > .5 ? '#1c1917' : '#f4f1e4', black = '#17110f';
+    const hairCol = HAIR[tint], bright = ['#e3b341', '#efe6d2', '#c4512a', '#e3b341', '#7a4a22'][odds(0) % 5];
+    // Head 11 wears the band colour as dyed curls, head 8 as beads. Sleeves: his own arms, long, or a layer underneath.
+    const band = hair === 11 ? bright : hair === 8 ? ['#e3b341', '#f4f1e4', shirt, '#3fe0ff'][odds(0) % 4] : [null, null, trim, '#f4f1e4', shirt, black][odds(0) % 6], arm = odds(1) < 3 ? shirt : odds(1) < 5 ? '#f4f1e4' : odds(1) === 5 ? '#1c1a20' : null;
+    lookCache.set(id, look(hair, { build: physique(p).build, style: p.star && !gk ? styleOf(p) : null, skin: scale(col.skin, SKIN[skin]), hairCol, beard: beard ? black : null, band, shirt, trim, shorts: gk ? '#20232f' : col.shorts, sock: grassy(shirt) ? '#f4f1e4' : shirt,
+      hand: gk ? col.gloves ?? '#ffffff' : odds(2) === 0 ? '#20232f' : null, arm: gk ? shirt : arm, legs: !gk && odds(3) < 2 ? '#1c1a20' : null, prop: hair === 12 ? '#101116' : null, boot: ['#ffffff', '#ffd23e', '#ff5a36', '#3fe0ff', '#ff5fb0', '#b6ff3a'][odds(4) % 6] }));
   }
   return lookCache.get(id);
 }
@@ -88,7 +118,7 @@ export const wearsSuit = who => who === 1 || who === 2 || who === 4;
 export function coachLook(name, who, col) {
   const h = hash(name), suited = wearsSuit(who), jacket = suited ? ['#33406b', '#4a4a55', '#5b3a30'][h % 3] : [col.shirt, '#20232f', '#d9592b'][h % 3];
   const hairCol = who === 6 || who === 2 ? ['#b9b6ae', '#8b8b90'][(h >>> 4) % 2] : '#17110f', beard = who === 1 && (h >>> 6) & 1 ? null : who === 6 ? '#d8d2c4' : hairCol;
-  return look(who, { skin: scale(col.skin, SKIN[(h >>> 3) % 6]), hairCol, beard, band: [col.shirt, '#b3262e', '#1d4ed8', col.shirt, '#b3262e', ['#14625a', '#6d3a8c', '#1d3f8a'][h % 3], null][who], shirt: jacket, trim: '#f4f1e4', shorts: '#232838', sock: scale(jacket, .72), legs: '#232838', arm: jacket, number: '#f4f1e4', glass: '#20232f' });
+  return look(who, { skin: scale(col.skin, SKIN[(h >>> 3) % 8]), hairCol, beard, band: [col.shirt, '#b3262e', '#1d4ed8', col.shirt, '#b3262e', ['#14625a', '#6d3a8c', '#1d3f8a'][h % 3], null][who], shirt: jacket, trim: '#f4f1e4', shorts: '#232838', sock: scale(jacket, .72), legs: '#232838', arm: jacket, number: '#f4f1e4', glass: '#20232f' });
 }
 const suit = (shirt, i) => look(0, { skin: ['#7a4a28', '#8f5a34'][i], hairCol: i ? '#8b8b90' : '#17110f', shirt, trim: '#f4f1e4', shorts: '#232838', sock: '#232838', legs: '#232838', arm: shirt });
 
@@ -97,8 +127,14 @@ const strips = new Map();
 function strip(set, lk, anim) {
   const key = set + anim + lk.key; let s = strips.get(key);
   if (s) { strips.delete(key); strips.set(key, s); return s; }           // most recently used go to the back
+  const styled = set === 'small' && lk.style && atlas['style-' + lk.style]?.anims[anim] ? 'style-' + lk.style : null;
+  const at = set === 'card' || set === 'coach' ? lk.hair : sheetNo(lk), S = atlas[set];
+  if (styled) fetchSheet(styled, lk.hair); if (!S.sheets[at]) fetchSheet(set, at);
+  // Not here yet: his ordinary run, or anybody's body, until it is. Never kept.
+  const A = styled && atlas[styled].sheets[lk.hair] ? atlas[styled] : S, src = A !== S ? A.sheets[lk.hair] : S.sheets[at] ?? S.sheets[HEADS] ?? S.sheets.find(Boolean), draft = !!(styled && A === S || !styled && !S.sheets[at]);
+  if (draft && (s = strips.get(key + '?'))) return s;
   if (strips.size >= 600) for (const k of [...strips.keys()].slice(0, 60)) strips.delete(k);
-  const A = atlas[set], [sx, sy, n, w, h, ox, oy] = A.anims[anim], src = A.sheets[set === 'small' || set === 'hero' ? lk.build * HEADS + lk.hair : lk.hair];
+  const [sx, sy, n, w, h, ox, oy] = A.anims[anim];
   s = mkCanvas(w * n, h); const g = s.getContext('2d');
   const pal = lk.parts.map((c, i) => { const [r, gr, b] = rgb(set !== 'small' && i === 12 ? '#f4f4f0' : c);   // hero slot 12 = eye whites
     return i === lk.parts.length - 1 ? [[r, gr, b], [r, gr, b], [r, gr, b]]
@@ -108,9 +144,11 @@ function strip(set, lk, anim) {
     const v = src.px[o]; if (v) { const c = pal[(v / 3 | 0) - 1][v % 3]; q[k] = c[0]; q[k + 1] = c[1]; q[k + 2] = c[2]; q[k + 3] = 255; }
   }
   g.putImageData(d, 0, 0);
-  strips.set(key, s); return Object.assign(s, { n, w, h, ox, oy });
+  strips.set(draft ? key + '?' : key, s); return Object.assign(s, { n, w, h, ox, oy });
 }
 export const frameCount = (set, anim) => atlas[set].anims[anim][2];
+/** Every match animation, in an order both phones of a friend match agree on. */
+export const animNames = () => Object.keys(atlas.small.anims).sort();
 /** Draw one frame with its feet at (x, y). */
 export function sprite(g, set, lk, anim, frame, x, y, flip = false, alpha = 1, lean = 0) {
   const s = strip(set, lk, anim), f = ((Math.floor(frame) % s.n) + s.n) % s.n;
@@ -259,7 +297,7 @@ const CASUAL = ['#f4f1e4', '#f2c033', '#2f6fdb', '#e2492f', '#8b3fc4', '#20232f'
 export function buildCrowd(home, away) {
   const r = rnd(4242), pick = a => a[Math.floor(r() * a.length)];
   const wardrobe = kit => Array.from({ length: 14 }, (_, i) => { const own = i < 9, shirt = own ? kit.shirt : CASUAL[i % 8], skin = pick(['#6b4024', '#7f4d2b', '#94603a', '#5a3620']);
-    return look([0, 3, 2, 0, 1, 7, 4, 6][i % 8], { build: [1, 0, 2, 1, 0][i % 5], beard: i % 3 ? null : '#17110f', skin, hairCol: HAIR[i % 12], shirt, trim: own ? '#f4f1e4' : shirt, shorts: '#2b3040', sock: '#2b3040', legs: '#2b3040' }); });
+    return look(FANS[i % 8][0], { build: FANS[i % 8][1], beard: i % 3 ? null : '#17110f', skin, hairCol: HAIR[i % 12], shirt, trim: own ? '#f4f1e4' : shirt, shorts: '#2b3040', sock: '#2b3040', legs: '#2b3040' }); });
   const looks = { home: wardrobe(home), away: wardrobe(away) }; fans = [];
   const add = (x, y, team, kind, dir = 1) => fans.push({ x: x + Math.round(r() * 3 - 1), y, team, kind, dir, look: pick(looks[r() < .9 ? team : team === 'home' ? 'away' : 'home']), ph: r() * 6.28, seed: r(), flag: kind === 'top' && r() < .035 });
   for (let y = WORLD.y0 + 50; y <= 8; y += 14) for (let x = WORLD.x0 + 4 + (y / 14 & 1) * 6; x < WORLD.x1; x += 13) add(x, y, x < MX ? 'home' : 'away', 'top');
@@ -331,7 +369,7 @@ const STEP = 3.6, PACE = 1.07;                                   // ticks per wa
 const dimmed = new Map();
 const dim = (lk, f, b = 0) => { const k = lk.key + f; if (!dimmed.has(k)) dimmed.set(k, { ...lk, key: k, parts: lk.parts.map(h => '#' + rgb(h).map((v, i) => Math.min(255, Math.round(v * f + (i === 2 ? b : 0))).toString(16).padStart(2, '0')).join('')) }); return dimmed.get(k); };
 const heroAt = (g, lk, a, k, x, y, s, flip) => { g.save(); g.translate(Math.round(x), Math.round(y)); g.scale(s, s); sprite(g, 'hero', lk, a, k, 0, 0, flip); g.restore(); };
-const REF = () => look(5, { build: 1, skin: '#7a4a28', hairCol: '#17110f', shirt: '#f2d21f', trim: '#20232f', shorts: '#20232f', sock: '#20232f' });
+const REF = () => look(0, { build: 1, skin: '#7a4a28', hairCol: '#17110f', shirt: '#f2d21f', trim: '#20232f', shorts: '#20232f', sock: '#20232f' });
 const smooth = u => (u = Math.max(0, Math.min(1, u)), u * u * (3 - 2 * u));
 let bowl = null;
 /** The far side of the ground, floor to roof, painted once per fixture: three tiers and thousands of people. */
@@ -437,9 +475,12 @@ export function drawScene(g, W, H, c) {
 const STRIP = { save: ['dive_side', 5, '#72e4ff'], nearMiss: ['sad_front', 12, '#ffd84e'], duel: ['slide_side', 5, '#6effc1'], goal: ['cheer_front', 5, '#ffd84e'] };
 /** Bottom strip used while the ball is still live. */
 export function drawStrip(g, W, H, c) {
-  const [a, rate, col] = STRIP[c.kind] ?? STRIP.nearMiss, k = Math.min(1, c.age / 7, (c.duration - c.age) / 7), y = Math.round(H - 40 * k), n = a.startsWith('dive') ? Math.min(3, c.age / rate) : c.age / rate;
+  const [a, rate, col] = STRIP[c.kind] ?? STRIP.nearMiss, k = Math.min(1, c.age / 7, (c.duration - c.age) / 7), y = Math.round(H - 40 * k), n = a.startsWith('dive') ? Math.min(9, 2 + c.age / rate) : c.age / rate;
   g.fillStyle = 'rgba(8,10,20,.82)'; g.fillRect(0, y, W, 40); g.fillStyle = col; g.fillRect(0, y, W, 2);
-  if (c.star) { const x = Math.round(W / 2 - 136), lying = a.startsWith('dive'); g.fillStyle = INK; g.fillRect(x - 1, y - 18, 94, 54); g.fillStyle = '#4ba440'; g.fillRect(x, y - 17, 92, 52); g.fillStyle = '#419638'; g.fillRect(x, y + 11, 92, 24);
-    g.save(); g.beginPath(); g.rect(x, y - 17, 92, 52); g.clip(); sprite(g, 'hero', c.star, a, a === 'slide_side' ? Math.min(3, n) : n, x + (lying ? 42 : a.startsWith('slide') ? 38 : 46), y + (lying ? 28 : a.startsWith('slide') ? 31 : 62)); g.restore(); }
+  if (c.star) {
+    const lying = a.startsWith('dive'), w = lying ? 108 : 92, up = lying ? 30 : 17, x = Math.round(W / 2 - 44 - w);      // a full-length dive needs a bigger window
+    g.fillStyle = INK; g.fillRect(x - 1, y - up - 1, w + 2, up + 37); g.fillStyle = '#4ba440'; g.fillRect(x, y - up, w, up + 35); g.fillStyle = '#419638'; g.fillRect(x, y + 11, w, 24);
+    g.save(); g.beginPath(); g.rect(x, y - up, w, up + 35); g.clip(); sprite(g, 'hero', c.star, a, a === 'slide_side' ? Math.min(3, n) : n, x + (lying ? 34 : a.startsWith('slide') ? 38 : 46), y + (lying ? 28 : a.startsWith('slide') ? 31 : 62)); g.restore();
+  }
   const cx = c.star ? W / 2 + 52 : W / 2; text(g, c.title, cx, y + 8, col, { size: c.title.length > 11 ? 1 : 2 }); text(g, c.sub, cx, y + 27, '#f4f1e4');
 }

@@ -1,0 +1,14 @@
+# The go-between for friend matches (server/). The game itself stays the static site it already is.
+services:
+  - type: web
+    name: naija-5s-online
+    runtime: node
+    region: frankfurt        # the closest one to Nigeria
+    plan: free               # sleeps when nobody plays; the first match of the day waits about a minute for it
+    rootDir: server
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: ORIGINS         # pages allowed to use it
+        value: https://naija-5s.onrender.com

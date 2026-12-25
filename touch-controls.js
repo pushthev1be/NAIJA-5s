@@ -159,7 +159,7 @@ let installPrompt = null;
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; document.getElementById('tc-home')?.classList.add('ready'); });
 function homeScreenTip() {
   let seen = 0; try { seen = +localStorage.getItem(HOME_KEY) || 0; } catch { /* private mode */ }
-  if (!isTouchDevice || onHomeScreen() || seen >= 3) return;
+  if (!isTouchDevice || onHomeScreen() || seen >= 3 || location.search.includes('join=')) return;   // a friend is waiting: straight to the match
   const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || /Macintosh/.test(ua), inApp = ios && !/Safari\//.test(ua);
   const share = '<svg width="18" height="20" viewBox="0 0 18 20" fill="none" stroke="#fffdf2" stroke-width="2"><path d="M5 7H2v11h14V7h-3M9 13V2M5 5l4-4 4 4"/></svg>';
   const steps = ios

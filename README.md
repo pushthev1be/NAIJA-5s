@@ -35,6 +35,15 @@ A fast-paced, arcade-style 5v5 soccer simulation built in pure HTML5 and JavaScr
 - Tapping the shoot button lightly produces a quick ground tap, but holding it charges a powerful lifting shot.
 - Pay attention to weather conditions! Rain makes the pitch slippery and balls bounce less, while wind will affect the trajectory of lobbed passes and shots.
 
+## Friend matches online
+
+Two players, each on their own phone. One phone plays the match, the other shows it and sends its buttons (`friend.js`, `mirror.js`, `online.js`).
+They talk directly when the network allows, otherwise through the small server in `server/`.
+
+- Try it locally: `cd server && npm install && npm start`, then `npm run dev -- --host` in another window, and open the network address on two phones.
+- Go live: create the server on Render from `render.yaml`, then put its `wss://` address in `ONLINE.server` in `game.config.js`.
+
+
 ## Getting Started
 
 1. Clone this repository.

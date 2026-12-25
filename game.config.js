@@ -539,7 +539,7 @@ export const UI = {
 //   ball follows it, in step with the feet drawn in art/blender/footballer.py.
 // ── KICKS, THROWS AND CATCHES ────────────────────────────────────────────────
 // frames: length of the movement. hit: the frame the ball leaves (in step with art/blender/footballer.py).
-// slow: running speed while winding up. path: where a keeper's hands carry the ball [time 0-1, px in front, height].
+// slow: running speed while winding up. walk: a keeper's steps into a kick or throw [from, to (time 0-1), px]. The ball follows his drawn gloves (keeper-hands.js).
 export const ACTS = {
   pass:       { frames: 20, hit: 10, slow: 0.75 },
   longpass:   { frames: 28, hit: 14, slow: 0.50 },
@@ -555,12 +555,13 @@ export const ACTS = {
   scissors:   { frames: 38, hit: 16, slow: 0.60, after: 0, z: [11, 36], turn: Math.PI },
   strike:     { frames: 16, hit: 7,  slow: 0.80 },
   dink:       { frames: 22, hit: 9,  slow: 0.70, after: 0.5 },
-  gkcatch:    { frames: 22, path: [[0, 13, 20], [0.4, 12, 22], [0.7, 7, 19], [1, 10, 22]] },
-  gkscoop:    { frames: 30, path: [[0, 11, 2], [0.32, 10, 2], [0.62, 8, 10], [1, 10, 22]] },
-  gkroll:     { frames: 34, hit: 19, path: [[0, 10, 22], [0.3, -10, 11], [0.56, 9, 1]] },
-  gkthrow:    { frames: 36, hit: 20, path: [[0, 10, 22], [0.28, -10, 21], [0.46, -3, 38], [0.56, 11, 31]] },
-  gkpunt:     { frames: 40, hit: 23, path: [[0, 10, 22], [0.2, 12, 21], [0.42, 13, 15], [0.58, 13, 4]] },
-  getup:      { frames: 26 },
+  gkcatch:    { frames: 22 },
+  gkscoop:    { frames: 30 },
+  gkroll:     { frames: 34, hit: 19 },
+  gkthrow:    { frames: 40, hit: 26, walk: [0.20, 0.50, 7] },
+  gkpunt:     { frames: 44, hit: 26, walk: [0.06, 0.46, 14] },
+  getup:      { frames: 28 },
+  gkrise:     { frames: 32 },   // the same with the ball hugged to his chest
   shoot:      { frames: 30, hit: 12, slow: 0.85, after: 0.6 },   // every charged shot. Its real times come from SHOTS
 };
 // A shot is a way in (wind), then the swing, then the follow-through. technique() in index.html picks the strike, windFor() the way in.
@@ -587,6 +588,7 @@ export const SHOTS = {
   knuckle: { wobble: 7, period: 19 },
   skim: { land: 0.55, height: [9, 24] },
   curl: 1.3,             // how much more an inside-foot shot bends than a plain one
+  habit: { dip: [90, 330], blast: [60, 400], curl: [70, 330], knuckle: [130, 400], skim: [50, 300], trivela: [60, 260], placed: [0, 190] },   // how far out (px, from and to) a star goes for his own shot
   beats: { knuckle: 0.06, skim: 0.10 },   // extra chance of beating the keeper
 };
 // Your PASS button: tap = along the ground, tap twice = long ball, hold = bounce pass.
@@ -609,6 +611,18 @@ export const SHOT_INPUT = {
 export const PASS_INPUT = {
   hold: 14,          // frames held before a pass becomes a bounce pass
   late: 20,          // a second tap still counts this many frames after the first
+};
+
+// ── FRIEND MATCHES (online.js, friend.js, server/) ────────────────────────────
+export const ONLINE = {
+  server:   '',      // wss:// address of the go-between, e.g. 'wss://your-service.onrender.com'. Empty: the page is off, except while developing
+  stun:     ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'],   // only used to find out how to reach each other directly
+  wake:     90,      // seconds to keep knocking: a free server needs up to a minute to wake up
+  rate:     30,      // pictures of the match sent per second
+  delay:    [55, 300],   // ms the friend's screen runs behind, least and most. It settles on what the connection needs
+  lost:     1600,    // ms of silence before both sides stop and wait
+  giveUp:   12,      // seconds of waiting before the ways out are offered
+  ready:    110,     // frames of GET READY after a pause or a drop
 };
 
 // Goal replays (frames of match time, 60 a second)
@@ -737,6 +751,7 @@ export const BALANCE = {
   gk: {
     holdFrames:      42,    // a keeper looks up this long before giving the ball
     holdMax:        110,
+    clear:     [40, 16],    // opponents this close (px) cannot touch the ball for this many frames after he releases it
     fireballBeats:  0.75,   // chance a fireball beats an equally rated keeper
     curveBeats:     0.32,   // same for a curve shot
     duelPerPoint:   0.05,   // per point of shooting above the keeper's reflexes
@@ -744,6 +759,10 @@ export const BALANCE = {
     shuffle:        1.25,   // side-step speed along the line, px per frame
     rush:           2.0,    // coming off the line for a loose ball
     arm:              22,   // px from the body to the fingertips at full stretch
+    hand:             18,   // px of that the drawn hands cover; his body travels the rest
+    lunge:            10,   // px past standing reach he covers with a long low step instead of a dive
+    // Pictures of each dive: how far through them he is when he lands, frames to settle, frames to pull the ball in (or his arms)
+    dives: { dive: [0.77, 9, 13], palm: [0.77, 9, 13], divelow: [0.62, 8, 13], smother: [0.66, 12, 0], lunge: [0.52, 18, 0] },
     standReach:       12,   // px either side he covers without diving
     cover:            22,   // px outside the posts he still goes for
     flinch:            2,   // frames before he can move at all

@@ -1,6 +1,7 @@
 """Naija 5s footballer: one rig, every pose, rendered headless as raw ID + shade passes.
 
-  blender -b --factory-startup -P art/blender/footballer.py -- --set small|hero|card|coach --hair 0-7 [--build 0-2] [--only run]
+  blender -b --factory-startup -P art/blender/footballer.py -- --set small|hero|card|coach --hair 0-13 [--build 0-2] [--only run]
+                                                                            [--style dart]   # one player's own way of running, see styles.py
 
 Each surface is a "part" (skin, shirt, shorts...) with its own flat ID colour. pack_sprites.py turns
 the two passes into an indexed atlas and the game paints team colours on at runtime.
@@ -11,14 +12,16 @@ match head stays a little large so faces survive at 12 pixels per unit). Hip joi
 """
 import bpy, bmesh, sys, os, math
 from mathutils import Matrix, Vector
+HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
+import keeper, offball, styles              # his dives, throw and punt; life without the ball; ways to run
 
 argv = sys.argv[sys.argv.index('--') + 1:]
 def arg(n, d=None): return argv[argv.index(n) + 1] if n in argv else d
 SET, HAIR, BUILD, ONLY = arg('--set', 'small'), int(arg('--hair', '0')), int(arg('--build', '1')), arg('--only')
-RAW, COACH = SET, -1
+RAW, COACH, HEADS, STYLE = SET, -1, 14, arg('--style')
+if STYLE: BUILD, RAW = styles.BUILD[STYLE], 'style-' + STYLE
 if SET == 'coach': COACH = HAIR                                 # staff portraits: their own heads and clothes
-HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, 'raw', RAW, str(BUILD * 8 + HAIR))
+OUT = os.path.join(os.environ.get('RAW_DIR') or os.path.join(HERE, 'raw'), RAW, str(HAIR if STYLE else BUILD * HEADS + HAIR))
 os.makedirs(OUT, exist_ok=True)
 
 SS = 4 if SET == 'small' else 3          # supersample per sprite pixel
@@ -26,7 +29,7 @@ BUST = dict(ppu=35, cell=(88, 88), foot=120)                    # portraits: hea
 CFG = {'small': dict(ppu=12, cell=(104, 88), foot=66), 'hero': dict(ppu=28, cell=(200, 176), foot=142), 'card': BUST, 'coach': BUST}[SET]
 PPU, (CW, CH), FOOT = CFG['ppu'], CFG['cell'], CFG['foot']
 ELEV = math.radians(20)
-WIDE, NARROW = ('dive', 'divelow', 'getup', 'slide', 'flip', 'knees', 'scissors', 'trip', 'rise', 'buckle', 'wrongfoot', 'palm', 'smother', 'hurdle', 'blast', 'blastL', 'curl', 'curlL', 'trivela', 'trivelaL', 'placed', 'placedL', 'poke', 'pokeL', 'knuckle', 'knuckleL', 'dip', 'dipL', 'skim', 'skimL', 'stride', 'strideL', 'skip', 'skipL', 'loop', 'loopL', 'snap', 'snapL', 'kick', 'kickL', 'chop', 'chopL'), .6           # upright moves use a narrower cell; keep in step with pack_sprites.py
+WIDE, NARROW = ('dive', 'divelow', 'getup', 'gkrise', 'gather', 'lunge', 'gkthrow', 'gkpunt', 'slide', 'flip', 'knees', 'scissors', 'trip', 'rise', 'buckle', 'wrongfoot', 'palm', 'smother', 'hurdle', 'blast', 'blastL', 'curl', 'curlL', 'trivela', 'trivelaL', 'placed', 'placedL', 'poke', 'pokeL', 'knuckle', 'knuckleL', 'dip', 'dipL', 'skim', 'skimL', 'stride', 'strideL', 'skip', 'skipL', 'loop', 'loopL', 'snap', 'snapL', 'kick', 'kickL', 'chop', 'chopL'), .6           # upright moves use a narrower cell; keep in step with pack_sprites.py
 # Builds: compact (about 1.68 m), standard (1.81 m), tall (1.95 m)
 LEG, TORSO, GIRTH = [(.88, .95, 1.07), (1, 1, 1), (1.12, 1.06, .98)][1 if CFG is BUST else BUILD]
 FINE = SET != 'small'
@@ -51,7 +54,7 @@ for n, p in enumerate(PARTS, 1):
 
 # ── mesh helpers ─────────────────────────────────────────────────────────────
 objs = []                                # (object, joint, local matrix)
-FIT = {'spine': (.76 * GIRTH, .80 * GIRTH, TORSO), 'pelvis': (.76 * GIRTH, .74 * GIRTH, 1), 'head': (HEAD,) * 3}
+FIT = {'spine': (.76 * GIRTH, .80 * GIRTH, TORSO), 'pelvis': (.76 * GIRTH, .74 * GIRTH, 1), **dict.fromkeys(('head', 'hairA', 'hairB'), (HEAD,) * 3)}
 def add(bm, part, joint, only=None):
     if joint in FIT: bmesh.ops.transform(bm, matrix=Matrix.Diagonal((*FIT[joint], 1)), verts=bm.verts)
     me = bpy.data.meshes.new(part); bm.to_mesh(me); bm.free()
@@ -124,9 +127,17 @@ for y in (-.112, .112):                  # eye whites use propdark: the hero set
     if FINE: ball('propdark', 'head', (.225, y, .405), (.052, .058, .055)); ball('hair', 'head', (.240, y, .495), (.035, .066, .018))
     ball('eye', 'head', (.258, y * .93, .405), (.034, .034, .046) if FINE else (.042, .04, .06))
 if FINE: ball('eye', 'head', (.250, 0, .205), (.022, .066, .016))
+ROOT, HANG_A = (-.06, 0, .60), .55        # where hanging hair turns on the head, and how far down it bends again
 JAW = lambda: ball('beard', 'head', (.062, 0, .185), (.205, .190, .125))     # painted as skin on clean-shaven players
 def cap_hair(z=.475, r=(.285, .272, .255), x=-.035): ball('hair', 'head', (x, 0, z), r)
 def band(z=.485): loft('band', 'head', [(z, -.015, 0, .298, .284), (z + .07, -.02, 0, .290, .276)])
+def hang(x, y, r, top, length, tip=None):
+    """One lock from the back of the head, in two pieces that swing (see swing). top and length in head units, down from ROOT."""
+    cut = max(HANG_A - top, .02) if top < HANG_A else 0; low = top + length
+    if cut: loft('hair', 'hairA', [(-min(low, HANG_A + .05), x - ROOT[0], y, r, r), (-(top + cut * .5), x - ROOT[0], y, r * 1.05, r * 1.05), (-top, x - ROOT[0], y, r * .9, r * .9)], seg=10); ball('hair', 'hairA', (x - ROOT[0], y, -top), r)
+    if low > HANG_A:
+        z = lambda d: -(d - HANG_A); start = max(top, HANG_A)
+        loft('hair', 'hairB', [(z(low), x - ROOT[0], y, r * .6, r * .6), (z((start + low) / 2), x - ROOT[0], y, r, r), (z(start), x - ROOT[0], y, r, r)], seg=10); ball(tip or 'hair', 'hairB', (x - ROOT[0], y, z(low)), r * (1.15 if tip else .75))
 def glasses():
     for y in (-.112, .112): loft('proplight', 'head', [(.345, .235, y, .035, .075), (.465, .225, y, .035, .075)])
     box('eye', 'head', (.262, 0, .41), (.03, .08, .025), bev=0)
@@ -151,10 +162,9 @@ elif HAIR == 2 and COACH < 0:                                                  #
     band()
 elif HAIR == 3 and COACH < 0: pass                                             # shaved
 elif HAIR == 4 and COACH < 0:                                                  # long locs
-    cap_hair(.50, (.295, .285, .255))
+    cap_hair(.50, (.295, .285, .255)); band(.50)
     for a in range(11):
-        t = math.pi * (.42 + 1.16 * a / 10); ball('hair', 'head', (.27 * math.cos(t) - .02, .29 * math.sin(t), .20), (.062, .058, .27))
-    band(.50)
+        t = math.pi * (.40 + 1.20 * a / 10); hang(.29 * math.cos(t) - .02, .30 * math.sin(t), .066, .30, .44)
 elif HAIR == 5 and COACH < 0:                                                  # frohawk
     cap_hair(.455, (.272, .262, .235))
     for a in range(7): t = .72 + a * .30; ball('hair', 'head', (.24 * math.cos(t) - .03, 0, .47 + .27 * math.sin(t)), (.12, .105, .12))
@@ -164,8 +174,28 @@ elif HAIR == 7 and COACH < 0:                                                  #
     cap_hair(.455, (.275, .264, .240))
     for y in (-.20, -.10, 0, .10, .20):
         for a in range(8): t = .35 + a * .34; k = math.sqrt(1 - (y / .30) ** 2); ball('hair', 'head', (.275 * k * math.cos(t) - .035, y, .465 + .25 * k * math.sin(t)), (.045, .036, .045))
-    for a in range(4): ball('hair', 'head', (-.31 - a * .01, 0, .33 - a * .09), (.065, .075, .065))
-    band(.49)
+    hang(-.30, 0, .085, .10, .66); band(.49)
+elif HAIR == 8 and COACH < 0:                                                  # box braids to the shoulder blades, beads at the ends
+    cap_hair(.485, (.292, .280, .255))
+    for a in range(9): t = math.pi * (.50 + 1.0 * a / 8); hang(.27 * math.cos(t) - .04, .285 * math.sin(t), .058, .24, .86, 'band')
+elif HAIR == 9 and COACH < 0:                                                  # locs pulled up into a high tail that falls down his back
+    cap_hair(.475, (.285, .274, .250)); ball('band', 'head', (-.22, 0, .70), (.09, .10, .09))
+    for y in (-.075, 0, .075): hang(-.30, y, .080, -.16, 1.02 - abs(y) * 2)
+elif HAIR == 10 and COACH < 0:                                                 # a big loose mane and a headband
+    cap_hair(.50, (.310, .305, .262)); band(.50)
+    for a in range(9): t = math.pi * (.38 + 1.24 * a / 8); hang(.28 * math.cos(t) - .03, .31 * math.sin(t), .112, .32, .42)
+elif HAIR == 11 and COACH < 0:                                                 # skin fade, dyed curls on top
+    ball('hair', 'head', (-.05, 0, .43), (.265, .270, .20))
+    for r, n, z in ((.20, 9, .64), (.10, 5, .72), (0, 1, .74)):
+        for a in range(n): ball('band', 'head', (-.01 + r * math.cos(a / n * math.tau), r * math.sin(a / n * math.tau), z), (.088, .088, .080))
+elif HAIR == 12 and COACH < 0:                                                 # cropped, and a protective mask since that broken nose
+    cap_hair(.485, (.278, .266, .235))
+    for y in (-.13, .13): loft('propdark', 'head', [(.285, .150, y, .125, .095), (.36, .165, y, .135, .115)])
+    loft('propdark', 'head', [(.455, .06, 0, .245, .235), (.53, .05, 0, .242, .232)])
+elif HAIR == 13 and COACH < 0:                                                 # swept back, short at the sides
+    cap_hair(.455, (.275, .266, .220))
+    for a in range(6): ball('hair', 'head', (.17 - a * .085, .03, .655 + .035 * math.sin(a * .7)), (.125, .175, .085))
+    ball('hair', 'head', (-.26, 0, .40), (.10, .20, .16))
 elif COACH == 0:                                                               # flat cap, full beard
     JAW(); cap_hair(.44, (.275, .264, .22)); ball('band', 'head', (-.02, 0, .60), (.32, .30, .13)); ball('band', 'head', (.24, 0, .54), (.15, .20, .04))
 elif COACH == 1: JAW(); glasses(); tie()                                       # shaved, glasses, suit
@@ -194,10 +224,10 @@ TURN = -128                              # degrees of a full about-turn in the c
 def joints(p, yaw):
     g = lambda k, d=0: p.get(k, d)
     J = {}
-    J['pelvis'] = Rz(yaw + g('turn') * TURN + g('face')) @ Rx(g('tilt')) @ Ry(g('tip')) @ T(g('x'), 0, 1.5) @ Ry(g('pitch')) @ Rx(g('roll')) @ Rz(g('sway'))
-    J['spine'] = J['pelvis'] @ T(0, 0, .10) @ Rx(-g('roll') * .8) @ Ry(g('lean')) @ Rz(g('twist') - g('sway'))
+    J['pelvis'] = Rz(yaw + g('turn') * TURN + g('face')) @ Rx(g('tilt')) @ Ry(g('tip')) @ T(g('x'), -g('y'), 1.5) @ Rx(g('side')) @ Ry(g('pitch')) @ Rx(g('roll')) @ Rz(g('sway'))
+    J['spine'] = J['pelvis'] @ T(0, 0, .10) @ Rx(-g('roll') * .8 + g('bend')) @ Ry(g('lean')) @ Rz(g('twist') - g('sway'))
     J['neck'] = J['spine'] @ T(0, 0, .77 * TORSO)
-    J['head'] = J['neck'] @ Rz(-g('twist') * .7) @ Ry(g('head')) @ T(.012, 0, .015)
+    J['head'] = J['neck'] @ Rz(-g('twist') * .7 + g('hturn')) @ Rx(g('hside')) @ Ry(g('head')) @ T(.012, 0, .015)
     for s, y in (('R', -1), ('L', 1)):
         J['hip' + s] = J['pelvis'] @ T(0, .102 * GIRTH * y, -.04) @ Rx(y * g('spread' + s, g('spread', 3))) @ Ry(-g('hip' + s)) @ Rz(y * g('open' + s))      # open = toes turned out, for side-foot passes
         J['knee' + s] = J['hip' + s] @ T(0, 0, -THIGH) @ Ry(g('knee' + s))
@@ -207,6 +237,46 @@ def joints(p, yaw):
         J['sho' + s] = J['spine'] @ T(0, .270 * GIRTH * y, .585 * TORSO) @ Rx(y * g('out' + s, 8)) @ Ry(-g('arm' + s))
         J['elb' + s] = J['sho' + s] @ T(0, 0, -UPARM) @ Ry(-g('elb' + s, 15))
     return J
+# How hard the air pushes hanging hair back in each gait, and how long a frame lasts. Everything else only gets thrown about by his head.
+AIR = dict(walk=(1, .055), run=(9, .036), runcall=(9, .036), dribble=(8, .036), close=(6, .032), sprint=(20, .032), runpoint=(20, .032), drive=(17, .032), burst=(15, .030), gkrush=(14, .032), backpedal=(-3, .036), idle=(0, .09), scan=(0, .05), hurdle=(12, .03), brake=(-6, .03))
+LOOPS = 'walk run runcall dribble close sprint runpoint drive burst gkrush backpedal sidestep idle cheer sad ready clap jockey gkshuffle beckon scan spur'.split()
+def swing(poses, yaw, name):
+    """Hanging hair as two weights on a string: pulled down, blown back, dragged behind the head, kept off his neck and back."""
+    air, dt = AIR.get(name, (0, .032)); fwd = Rz(yaw).to_3x3() @ Vector((1, 0, 0)); LA, LB, n = HANG_A * HEAD, .42 * HEAD, len(poses); root = Vector(ROOT) * HEAD; H = []
+    for p in poses:
+        J = joints(p, yaw); low = min((c @ np.array(J[j]).T)[:, 2].min() for c, _, _, _, j, o in SOLID if j in ('ankR', 'ankL', 'kneeR', 'kneeL', 'spine', 'elbR', 'elbL')); H.append((T(0, 0, p.get('air', 0) - low) @ J['head'], T(0, 0, p.get('air', 0) - low) @ J['spine']))
+    a = H[0][0] @ (root - Vector((.04, 0, LA))); b = a - Vector((0, 0, LB)); va, vb = Vector(), Vector(); out = [None] * n; sub = 10; h = dt / sub
+    loop = name in LOOPS; seq = [0] * 12 + list(range(n)) * (4 if loop else 1); prev = seq[0]
+    for step, i in enumerate(seq):
+        A, B = H[prev], H[i]
+        for k in range(1, sub + 1):
+            u = k / sub; head = A[0].lerp(B[0], u); back = A[1].lerp(B[1], u).inverted_safe(); frame = back.inverted_safe(); top = head @ root; nape = head.inverted_safe()
+            for v in (va, vb): v += (Vector((0, 0, -17)) - fwd * air) * h; v *= 1 - 6.5 * h
+            na, nb = a + va * h, b + vb * h
+            for _ in range(3):
+                na = top + (na - top).normalized() * LA; nb = na + (nb - na).normalized() * LB
+                q = nape @ na; q.x = min(q.x, ROOT[0] * HEAD - .02); na = head @ q                          # behind his head
+                q = nape @ nb; q.x = min(q.x, ROOT[0] * HEAD - .04); nb = head @ q
+                for m in (0, 1):
+                    q = back @ (nb if m else na)
+                    if q.z < .80 * TORSO: q.x = min(q.x, -.17 * GIRTH - (.02 if m else 0)); q = frame @ q; na, nb = (na, q) if m else (q, nb)       # and behind his back
+            va, vb = (na - a) / h, (nb - b) / h; a, b = na, nb
+            for v in (va, vb):
+                if v.length > 8: v *= 8 / v.length
+        prev = i; out[i] = (H[i][0].inverted_safe() @ a, H[i][0].inverted_safe() @ b)
+    res = []
+    for a, b in out:
+        def along(d):                                                       # a frame whose -z runs down the hair
+            z = -d.normalized(); y = z.cross(Vector((1, 0, 0))).normalized(); return Matrix((y.cross(z), y, z)).transposed().to_4x4()
+        res.append((T(*root) @ along(a - root), T(*a) @ along(b - a)))
+    return res
+BALL, PATCH = .24, [(1, 1, 1), (-1, 1, 1), (1, -1, 1), (1, 1, -1), (-1, -1, 1), (-1, 1, -1), (1, -1, -1), (-1, -1, -1)]      # radius in body units
+def held(J, p, yaw=0):
+    """Where the ball sits in a keeper's hands: between the palms, in one of them, or on its way down to the boot."""
+    palm = {s: J['elb' + s] @ Vector((.10, 0, -FORE - .13)) for s in 'RL'}; g = p.get('grip', 0); one = palm['R' if g > 0 else 'L']
+    lone = one + (J['elb' + ('R' if g > 0 else 'L')].to_3x3() @ Vector((.12, 0, -.06))); at = ((palm['R'] + palm['L']) / 2).lerp(lone, abs(g))
+    if not p.get('drop'): return at
+    K = joints(PUNTED, yaw); return at.lerp(K['ankR'] @ Vector((.13, 0, .10)) + K['ankR'].to_3x3() @ Vector((.10, 0, .16)), p['drop'])       # falls to where the boot will meet it
 import numpy as np
 SOLID = []                               # per part: homogeneous vertices, loop vertex indices, loop starts, material slot
 for o, joint, only in objs:
@@ -214,13 +284,17 @@ for o, joint, only in objs:
     li = np.empty(len(me.loops), int); me.loops.foreach_get('vertex_index', li); ls = np.empty(len(me.polygons), int); me.polygons.foreach_get('loop_start', ls)
     SOLID.append((np.c_[co.reshape(-1, 3), np.ones(len(co) // 3)], li, ls, PARTS.index(me.materials[0].name), joint, only))
 strips = {}
-def strip(poses, yaw, prop, tip, step):
+HANGS = any(j == 'hairA' or j == 'hairB' for _, j, _ in objs)
+def strip(poses, yaw, prop, step):
     """All frames side by side as one mesh, each with its lowest point on the turf. The topology is built once per frame count."""
     use = [q for q in SOLID if not q[5] or q[5] == prop]; verts = []
+    locks = swing(poses, yaw, prop) if HANGS else None
     for i, p in enumerate(poses):
-        J = joints(p, yaw); body = np.concatenate([c @ np.array(J[j]).T for c, _, _, _, j, _ in use])
-        body[:, 2] += p.get('air', 0) - body[:, 2].min()
-        verts.append(body @ np.array(T((i - (len(poses) - 1) / 2) * step, 0, 0) @ Rx(tip)).T)       # tip > 0 = seen from higher up
+        J = joints(p, yaw)
+        if locks: J['hairA'], J['hairB'] = J['head'] @ locks[i][0], J['head'] @ locks[i][1]
+        body = np.concatenate([c @ np.array(J[j]).T for c, _, _, _, j, _ in use])
+        feet = np.concatenate([np.full(len(c), j[:4] != 'hair') for c, _, _, _, j, _ in use]); body[:, 2] += p.get('air', 0) - body[feet, 2].min()
+        verts.append(body @ np.array(T((i - (len(poses) - 1) / 2) * step, 0, 0) @ Rx(p.get('cam', 0) if SET == 'small' else 0)).T)       # cam > 0 = seen from higher up
     key = (len(poses), prop if len(use) > sum(not q[5] for q in SOLID) else None)
     if key not in strips:
         vi, st, mt, v, l = [], [], [], 0, 0
@@ -524,19 +598,6 @@ A = {
                     (.55, dict(hipR=-34, kneeR=78, hipL=84, kneeL=88, lean=48, armR=52, elbR=4, outR=4, armL=-10, elbL=30, outL=44, twist=14, head=-26)),
                     (.75, dict(hipR=-34, kneeR=72, hipL=78, kneeL=80, lean=38, armR=108, elbR=12, outR=2, armL=-34, elbL=40, outL=36, twist=26, head=-26)),
                     (1, dict(hipR=6, kneeR=16, hipL=10, kneeL=18, lean=8, armR=30, armL=10, elbR=40, elbL=40))], True),
- 'gkthrow': keys(14, [(0, dict(HOLD)), (.28, dict(hipR=-10, kneeR=34, hipL=40, kneeL=30, lean=-10, armR=-92, elbR=16, outR=16, armL=96, elbL=6, outL=8, twist=-38, sway=-10, head=4)),
-                      (.2801, dict(hipR=-10, kneeR=34, hipL=40, kneeL=30, lean=-10, armR=268, elbR=16, outR=16, armL=96, elbL=6, outL=8, twist=-38, sway=-10, head=4)),
-                      (.46, dict(hipR=-20, kneeR=26, hipL=34, kneeL=22, lean=0, armR=186, elbR=22, outR=10, armL=50, elbL=30, outL=20, twist=-2, head=-2)),
-                      (.56, dict(hipR=-28, kneeR=30, hipL=32, kneeL=30, lean=14, armR=140, elbR=6, outR=4, armL=10, elbL=60, outL=26, twist=26, sway=8, head=-8)),
-                      (.76, dict(hipR=-20, kneeR=58, hipL=34, kneeL=42, lean=36, armR=44, elbR=10, outR=-14, armL=-28, elbL=60, outL=26, twist=36, sway=10, head=-20)),
-                      (1, dict(hipR=12, kneeR=22, hipL=4, kneeL=16, lean=10, armR=16, armL=6, elbR=36, elbL=36))]),
- 'gkpunt': keys(16, [(0, dict(HOLD)), (.20, dict(hipR=30, kneeR=26, hipL=-22, kneeL=36, lean=10, armR=64, armL=64, elbR=20, elbL=20, outR=-8, outL=-4)),
-                     (.40, dict(hipR=-44, kneeR=92, hipL=34, kneeL=16, lean=4, armR=46, armL=78, elbR=14, elbL=10, outR=14, outL=48, twist=-22, sway=14, head=10)),
-                     (.52, dict(hipR=2, kneeR=76, hipL=10, kneeL=24, lean=-4, armR=4, armL=50, elbR=26, elbL=8, outR=40, outL=74, twist=-4, head=12)),
-                     (.60, dict(hipR=54, kneeR=14, ankR=32, hipL=0, kneeL=18, lean=-10, armR=-8, armL=20, outR=48, outL=76, elbL=10, twist=12, sway=-10, head=8)),
-                     (.74, dict(hipR=116, kneeR=6, ankR=30, hipL=-12, kneeL=6, lean=-16, armR=-30, armL=66, outR=44, outL=54, elbL=10, twist=28, sway=-18, air=.12, ankL=28)),
-                     (.88, dict(hipR=66, kneeR=40, hipL=-10, kneeL=12, lean=2, armR=-14, armL=36, outR=30, outL=34, twist=14, sway=-6)),
-                     (1, dict(hipR=24, kneeR=22, hipL=-10, kneeL=16, lean=8, armR=4, armL=12, elbR=34, elbL=34, outR=16, outL=16))]),
  'gkshuffle': [dict(READY, spreadR=16 + 13 * C(i / 8), spreadL=16 + 13 * C(i / 8), kneeR=58 - 14 * S(i / 8), kneeL=58 + 14 * S(i / 8), air=.05 * max(0, S(2 * i / 8)), outR=44, outL=44) for i in range(8)],
  'slide': keys(6 if FINE else 14, [(0, dict(pitch=-14, hipR=44, kneeR=30, hipL=30, kneeL=76, lean=14, armR=-35, armL=50, outR=35, outL=50)),
                    (.16, dict(pitch=-60, hipR=28, kneeR=0, hipL=62, kneeL=112, lean=26, armR=-62, armL=50, outR=30, outL=65, head=22)),
@@ -546,24 +607,6 @@ A = {
                   [(0, dict(pitch=-22, hipR=50, kneeR=22, hipL=38, kneeL=80, lean=14, armR=-35, armL=50, outR=35, outL=50)),
                    (.34, dict(pitch=-62, hipR=26, kneeR=0, hipL=62, kneeL=112, lean=26, armR=-62, armL=50, outR=30, outL=65, head=22)),
                    (1, dict(pitch=-58, hipR=32, kneeR=6, hipL=58, kneeL=108, lean=30, armR=-58, armL=70, outR=30, outL=60, head=20))]),
- 'dive': keys(8 if FINE else 12, [(0, dict(READY, pitch=8, hipR=52, kneeR=84, hipL=46, kneeL=80, armR=10, armL=10, outR=30, outL=30)), (.16, dict(STRETCH, pitch=40, hipR=-24, kneeR=8, hipL=44, kneeL=84, armR=120, armL=130, air=.06, x=-.25)),
-                  (.36, dict(STRETCH, pitch=74, air=.62, x=-.55)), (.58, dict(STRETCH, pitch=88, air=.70, x=-.6)), (.80, dict(STRETCH, pitch=92, air=.16, x=-.6)), (1, dict(STRETCH, pitch=86, armR=146, armL=160, elbR=20, elbL=16, kneeL=74, hipL=34, x=-.6))]),
- 'divelow': keys(12, [(0, dict(READY, pitch=10, hipR=60, kneeR=96, hipL=50, kneeL=88, armR=20, armL=20, outR=24, outL=24)), (.18, dict(STRETCH, pitch=52, hipR=-10, kneeR=30, hipL=54, kneeL=96, armR=120, armL=112, x=-.3)),
-                     (.42, dict(STRETCH, pitch=84, hipL=40, kneeL=82, air=.05, x=-.6)), (.72, dict(STRETCH, pitch=88, hipL=30, kneeL=70, x=-.6)), (1, dict(STRETCH, pitch=86, armR=146, armL=156, elbR=24, elbL=20, hipL=40, kneeL=88, x=-.6))]),
- 'getup': keys(13, [(0, dict(STRETCH, pitch=86, armR=146, armL=160, elbR=20, elbL=16, kneeL=74, hipL=34, x=-.6)), (.26, dict(pitch=70, hipR=40, kneeR=84, hipL=70, kneeL=112, armR=96, armL=90, elbR=40, elbL=30, lean=6, head=-24, x=-.5)),
-                   (.55, dict(pitch=22, hipR=22, kneeR=110, hipL=96, kneeL=96, armR=46, armL=36, elbR=30, elbL=50, outR=18, outL=26, lean=34, head=-24, x=-.2)),
-                   (.78, dict(READY, hipR=52, kneeR=84, hipL=60, kneeL=88, lean=34, head=-22)), (1, dict(READY))], True),
- 'palm': keys(13, [(0, dict(READY, pitch=8, hipR=52, kneeR=84, hipL=46, kneeL=80, armR=10, armL=10, outR=30, outL=30)),
-                   (.16, dict(pitch=38, hipR=-20, kneeR=10, hipL=60, kneeL=92, armR=60, armL=140, outR=20, outL=8, elbR=60, elbL=10, air=.08, x=-.25, head=-20)),
-                   (.36, dict(pitch=70, hipR=-22, kneeR=8, hipL=46, kneeL=84, armR=10, armL=176, outR=34, outL=4, elbR=80, elbL=0, air=.74, x=-.55, roll=10, head=-30)),
-                   (.56, dict(pitch=82, hipR=-28, kneeR=16, hipL=26, kneeL=70, armR=-34, armL=186, outR=44, outL=2, elbR=50, elbL=0, air=.84, x=-.6, roll=16, head=-30)),
-                   (.76, dict(pitch=92, hipR=-16, kneeR=30, hipL=20, kneeL=64, armR=30, armL=168, outR=40, outL=10, elbR=60, elbL=10, air=.20, x=-.6, roll=8, head=-20)),
-                   (1, dict(STRETCH, pitch=86, armR=146, armL=160, elbR=20, elbL=16, kneeL=74, hipL=34, x=-.6))]),
- 'smother': keys(12, [(0, dict(hipR=60, kneeR=80, hipL=-20, kneeL=40, lean=40, head=-26, armR=50, armL=50, outR=40, outL=40, elbR=20, elbL=20)),
-                      (.22, dict(pitch=36, hipR=30, kneeR=80, hipL=70, kneeL=104, lean=20, head=-26, armR=110, armL=116, outR=26, outL=26, elbR=8, elbL=8, air=.06, x=-.25)),
-                      (.48, dict(pitch=80, hipR=20, kneeR=60, hipL=60, kneeL=96, lean=6, head=-24, armR=150, armL=130, outR=16, outL=30, elbR=6, elbL=20, x=-.55, roll=14)),
-                      (.72, dict(pitch=86, hipR=40, kneeR=84, hipL=76, kneeL=112, lean=22, head=-4, armR=120, armL=104, outR=0, outL=2, elbR=50, elbL=60, x=-.6, roll=14)),
-                      (1, dict(pitch=86, hipR=56, kneeR=96, hipL=84, kneeL=118, lean=30, head=8, armR=100, armL=92, outR=-6, outL=-6, elbR=84, elbL=90, x=-.6, roll=12))]),
  'gkrush': gait(*SPRINT, 26, 46, 30, .06, sway=10, twist=8, head=-22, out=38, pump=10),
  'cheer': [dict(UP, outR=-34 - 12 * S(i / 8), outL=-34 + 12 * S(i / 8), air=.5 * max(0, S(i / 8)), hipR=10 + 26 * max(0, S(i / 8)), kneeR=20 + 55 * max(0, S(i / 8)),
                 hipL=10 - 12 * max(0, S(i / 8)), kneeL=22 + 30 * max(0, S(i / 8)), head=-12, lean=-3) for i in range(8)],
@@ -581,6 +624,9 @@ A = {
  'photo': [dict(hipR=82, kneeR=92, hipL=2, kneeL=92, lean=10 + i * 2, armR=72, elbR=62, outR=-6, armL=72, elbL=62, outL=-6) for i in range(2)],
  'drum': [dict(armR=(20, 62, 20, 20)[i], armL=(20, 20, 20, 62)[i], elbR=78, elbL=78, outR=4, outL=4, hipR=8, hipL=-6, kneeR=8, kneeL=8, lean=(2, -4, 2, -4)[i]) for i in range(4)],
 }
+A |= keeper.moves(keys) if SET == 'small' else {'dive': keeper.mirror(keeper.moves(keys)['dive'])[::2]};
+for i, p in enumerate(A['gkroll']): p['grip'] = min(1, i / 3)
+PUNTED = keeper.moves(keys)['gkpunt'][keeper.PUNT_HIT]
 # The shape of the whole body in each shot, over the standing foot: (time, way he faces, sideways tilt, forward tip) in degrees.
 # Facing: 0 = straight at goal, minus = chest turned out to his kicking side (towards us off the right foot). Tilt: minus = away from the kicking leg.
 BODY = {
@@ -631,24 +677,30 @@ def shaped(name, left):
         out.append(dict(p, roll=p.get('roll', 0) * (.4 if left else 1), twist=chest - f, face=f + 26, tilt=r, tip=tip))
     return out
 A['placed'] = A['pass']
+A |= offball.moves(keys, gait, JOG, SPRINT)
 A |= {k + 'L': shaped(k, True) for k in BODY} | {k: shaped(k, False) for k in BODY}
 A |= {k + 'L': far(A[k]) for k in ('chop', 'stepover', 'feint', 'pass')}
 VIEWS = {'side': -26, 'front': -78, 'back': 78, 'dfront': -54, 'dback': 34}      # d = diagonal
 TURNS = {'side': -128, 'front': 156, 'back': -156, 'dfront': -160, 'dback': -160}
 MOVES = 'hurdle run close sprint dribble walk burst drive brake stepover stepoverL feint feintL chop chopL roll dragback pass'
 TOUCH = ' longpass bouncepass dragpass outpass backheel dummy header'
+LYING = ' '.join(keeper.SIDEWAYS)
 PLAN = {
- 'small': {'dfront': MOVES + TOUCH, 'dback': MOVES + TOUCH, 'side': MOVES + TOUCH + ' placed placedL knuckle knuckleL dip dipL skim skimL stride strideL skip skipL loop loopL snap snapL kickL curl curlL blast blastL trivela trivelaL poke pokeL passL trip rise buckle wrongfoot palm smother gkrush volley scissors dink gkcatch gkscoop gkroll gkthrow gkpunt gkshuffle idle jockey kick slide dive divelow getup cheer knees flip sad ready hold clap point photo drum', 'front': MOVES + ' wrongfoot palm smother gkrush idle dive divelow getup cheer sad ready clap photo drum', 'back': MOVES + ' wrongfoot palm smother gkrush idle dive divelow getup photo'},
+ 'small': {'dfront': MOVES + TOUCH, 'dback': MOVES + TOUCH, 'side': MOVES + TOUCH + ' placed placedL knuckle knuckleL dip dipL skim skimL stride strideL skip skipL loop loopL snap snapL kickL curl curlL blast blastL trivela trivelaL poke pokeL passL trip rise buckle wrongfoot gkrush volley scissors dink gkcatch gkscoop gkroll gkthrow gkpunt gkshuffle idle jockey kick slide cheer knees flip sad ready hold clap point photo drum ' + offball.SIDE_FRONT, 'front': MOVES + ' wrongfoot gkrush idle ' + LYING + ' cheer sad ready clap photo drum ' + offball.SIDE_FRONT, 'back': MOVES + ' wrongfoot gkrush idle ' + LYING + ' photo beckon scan'},
  'hero': {'side': 'idle walk run sprint burst kick slide dive cheer knees flip sad', 'front': 'idle walk cheer sad clap', 'back': 'idle walk'},
  'card': {'front': 'idle'}, 'coach': {'front': 'idle'},
 }[SET]
+if SET == 'small':
+    for v in VIEWS: PLAN[v] += ' ' + offball.ALL_ROUND
+if STYLE:
+    STY = STYLES[0]; A |= styles.moves(STYLE, gait, stroll); PLAN = {v: 'run sprint burst dribble drive' + (' walk idle' if v in ('side', 'front', 'back') else '') for v in VIEWS}
 
 # ── camera and render settings ────────────────────────────────────────────────
 cam = bpy.data.objects.new('cam', bpy.data.cameras.new('cam')); scene.collection.objects.link(cam); scene.camera = cam
 cam.data.type = 'ORTHO'
 cam.rotation_euler = (math.pi / 2 - ELEV, 0, 0)
 up = (FOOT - CH / 2) / PPU               # camera-plane distance from cell centre down to the feet
-cam.location = Vector((0, math.sin(ELEV), math.cos(ELEV))) * up + Vector((0, -math.cos(ELEV), math.sin(ELEV))) * 20
+def aim(): cam.location = Vector((0, math.sin(ELEV), math.cos(ELEV))) * up + Vector((0, -math.cos(ELEV), math.sin(ELEV))) * 20
 r = scene.render
 r.engine = 'BLENDER_WORKBENCH'; r.resolution_y, r.resolution_percentage = CH * SS, 100
 r.film_transparent = True; r.image_settings.file_format = 'PNG'; r.image_settings.color_mode = 'RGBA'; r.image_settings.compression = 60
@@ -662,10 +714,21 @@ if arg('--track'):                       # where a foot is on every frame of a m
     for view, yaw in VIEWS.items():
         TURN = TURNS[view]; out[view] = []
         for p in A[name]:
-            J = joints(p, yaw); low = min((c @ np.array(J[j]).T)[:, 2].min() for c, _, _, _, j, o in SOLID if not o)
+            J = joints(p, yaw); low = min((c @ np.array(J[j]).T)[:, 2].min() for c, _, _, _, j, o in SOLID if not o and j[:4] != 'hair')
             q = J['ank' + side] @ Vector((.10, 0, -.06)); z = q.z - low + p.get('air', 0)
             out[view].append([round(q.x * PPU, 1), round((z * math.cos(ELEV) + q.y * math.sin(ELEV)) * PPU, 1)])
     print('TRACK', json.dumps(out)); sys.exit()
+if arg('--hands'):                       # where the ball sits in a keeper's gloves on every frame: px in front, px down the screen, px up. Written for keeper-hands.js
+    import json
+    out = {}
+    for name in 'dive palm divelow lunge gather gkrise smother gkthrow gkpunt gkroll gkcatch gkscoop hold'.split():
+        for view in ('front', 'back') if name in keeper.SIDEWAYS else ('side',):
+            yaw = VIEWS['side'] if view == 'side' else 0; TURN = TURNS['side']; out[name + '_' + view] = row = []
+            for p in keeper.mirror(A[name]) if view == 'back' else A[name]:
+                J = joints(p, yaw); low = min((c @ np.array(J[j]).T)[:, 2].min() for c, _, _, _, j, o in SOLID if not o and j[:4] != 'hair')
+                q = held(J, p, yaw); q.z += p.get('air', 0) - low; z = max(BALL, q.z); s = Rx(p.get('cam', 0)) @ Vector((q.x, q.y, z)); on = (s.z * math.cos(ELEV) + s.y * math.sin(ELEV)) * PPU; h = (z - BALL) * PPU
+                row.append([round(q.x * PPU), round(h - on), round(h)])
+    open(arg('--hands'), 'w').write(json.dumps(out, separators=(',', ':'))); sys.exit()
 for o, _, _ in objs: scene.collection.objects.unlink(o)
 for view, names in PLAN.items():
     TURN = TURNS[view]
@@ -673,8 +736,10 @@ for view, names in PLAN.items():
         if ONLY and name not in ONLY.split(','): continue
         cw = CW if name in WIDE or SET in ('card', 'coach') else int(CW * NARROW / 2) * 2
         poses = A[name][:1] if SET in ('card', 'coach') else A[name]; n = len(poses)
-        far = name in ('dive', 'divelow', 'getup', 'palm', 'smother') and view != 'side'
-        strip(poses if far else [dict(p, x=0) for p in poses] if name in ('dive', 'divelow', 'getup', 'palm', 'smother') else poses, VIEWS[view], name, 45 if far else 0, cw / PPU)
+        lying = name in keeper.SIDEWAYS
+        if lying and view == 'back': poses = keeper.mirror(poses)
+        strip(poses, (0 if SET == 'small' else -90) if lying else VIEWS[view], name, cw / PPU)
+        up = ((keeper.FEET[view] if lying and SET == 'small' else FOOT) - CH / 2) / PPU; aim()
         r.resolution_x = cw * SS * n; cam.data.ortho_scale = max(cw * n, CH) / PPU
         for tag, light, col in (('id', 'FLAT', 'MATERIAL'), ('sh', 'STUDIO', 'SINGLE')):
             sh.light, sh.color_type = light, col
