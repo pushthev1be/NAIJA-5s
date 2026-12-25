@@ -46,7 +46,8 @@ function noise(dur, vol, filterFreq = 1200, q = 1.2, t0) {
 }
 
 // ── RETRO MUSIC ───────────────────────────────────────────────────────────────
-const retroAudio = new Audio(new URL('./retro.mp3', import.meta.url).href);
+const retroAudio = new Audio(); retroAudio.preload = 'none';   // 8 MB: not until it is played, the art goes first
+retroAudio.src = new URL('./retro.mp3', import.meta.url).href;
 retroAudio.loop = true;
 retroAudio.volume = 0;
 let _retroFadeTimer = null;

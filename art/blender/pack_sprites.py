@@ -1,5 +1,5 @@
 """Raw Blender passes -> indexed sprite atlases in public/sprites/retro/.
-Atlas pixels hold data, not colour: R = part index * 12, G = shade band * 80 (0 dark, 1 mid, 2 light).
+Lossless WebP. Atlas pixels hold data, not colour: R = part index * 12, G = shade band * 80 (0 dark, 1 mid, 2 light).
 Each animation is one strip trimmed to the space it uses; the JSON lists [x, y, frames, w, h, feet x, feet y].
 Sheets are numbered build * 14 + hair. Every sheet of a set shares one layout. style-<name> sets (one star's way of running, numbered by hair) share styles.json.
   python art/blender/pack_sprites.py [small hero card coach styles style-dart] [--only walk,chop]   # --only: fresh renders of these, the rest from the current atlas"""
@@ -11,11 +11,24 @@ os.makedirs(OUT, exist_ok=True)
 OUTLINE = 17
 from keeper import SIDEWAYS, FEET
 from styles import BUILD
-WIDE, NARROW = ('dive', 'divelow', 'getup', 'gkrise', 'gather', 'lunge', 'gkthrow', 'gkpunt', 'slide', 'flip', 'knees', 'scissors', 'trip', 'rise', 'buckle', 'wrongfoot', 'palm', 'smother', 'hurdle', 'blast', 'blastL', 'curl', 'curlL', 'trivela', 'trivelaL', 'placed', 'placedL', 'poke', 'pokeL', 'knuckle', 'knuckleL', 'dip', 'dipL', 'skim', 'skimL', 'stride', 'strideL', 'skip', 'skipL', 'loop', 'loopL', 'snap', 'snapL', 'kick', 'kickL', 'chop', 'chopL'), .6
+WIDE, NARROW = ('dive', 'divelow', 'getup', 'gkrise', 'gather', 'lunge', 'gkthrow', 'gkpunt', 'slide', 'flip', 'knees', 'scissors', 'trip', 'rise', 'buckle', 'wrongfoot', 'palm', 'smother', 'hurdle', 'blast', 'blastL', 'curl', 'curlL', 'trivela', 'trivelaL', 'placed', 'placedL', 'poke', 'pokeL', 'knuckle', 'knuckleL', 'dip', 'dipL', 'skim', 'skimL', 'stride', 'strideL', 'skip', 'skipL', 'loop', 'loopL', 'snap', 'snapL', 'kick', 'kickL', 'chop', 'chopL', 'pluck', 'heelflick', 'takespin', 'takeout'), .6
 CELL = {'small': (104, 88, 66), 'hero': (200, 176, 142), 'card': (88, 88, 120), 'coach': (88, 88, 120)}    # w, h, feet; keep in step with footballer.py
 L = (40, 145, 250)
 LUT = np.digitize(np.arange(256), [92, 197]).astype(np.uint8)          # channel value -> nearest of the three levels
 WEIGHT = np.ones(17); WEIGHT[9] = 2.4; WEIGHT[4] = 1.5; WEIGHT[10] = 1.3     # keep eyes, trim, number readable
+def save(a, path): Image.fromarray(a[..., :3]).save(path, lossless=True, quality=100, method=6)      # empty = 0, 0, 0
+def load(path):
+    a = np.array(Image.open(path).convert('RGB')); return np.dstack([a, np.where(a[..., 0] > 0, 255, 0).astype(np.uint8)])
+# The people round the pitch only ever do these. On their own small sheets, the menus need nothing else.
+CROWD = dict(sheets=[14, 15, 16, 17, 20, 21, 0, 31], anims='idle_front idle_back idle_side cheer_front cheer_side clap_front photo_front drum_front sad_front sad_side point_side'.split())
+def crowd():
+    small = json.load(open(f'{OUT}/small.json'))['anims']; meta, y = {}, 0; W = max(small[a][2] * small[a][3] for a in CROWD['anims'])
+    for a in CROWD['anims']: m = small[a]; meta[a] = [0, y, *m[2:]]; y += m[4]
+    for s in CROWD['sheets']:
+        src = load(f'{OUT}/small-{s}.webp'); out = np.zeros((y, W, 4), np.uint8)
+        for a, (_, ty, n, w, h, *_) in meta.items(): sx, sy = small[a][:2]; out[ty:ty + h, :n * w] = src[sy:sy + h, sx:sx + n * w]
+        save(out, f'{OUT}/crowd-{s}.webp')
+    json.dump(dict(anims=meta), open(f'{OUT}/crowd.json', 'w'), separators=(',', ':')); print('crowd', len(CROWD['sheets']), 'sheets', W, 'x', y)
 def frames(job):
     path, w, h, SS, LO, HI = job                                       # one strip of n cells
     a = np.array(Image.open(path).convert('RGBA')); s = np.array(Image.open(path.replace('_id.', '_sh.')).convert('L')).astype(np.float32)
@@ -40,7 +53,7 @@ def pack(name, only=None):
     old = json.load(open(f'{OUT}/{name}.json'))['anims'] if only and not style else {}
     smp = np.concatenate([(lambda s: s[..., 0][s[..., 1] > 128])(np.array(Image.open(f).convert('LA'))) for f in glob.glob(f'{root}/{sheets[0]}/idle_*_sh.png')])
     lo, hi = np.percentile(smp, [30, 80]); anims = sorted(os.path.basename(f)[:-7] for f in glob.glob(f'{root}/{sheets[0]}/*_id.png'))
-    if only: anims = [a for a in anims if a.split('_')[0] in only]; have = [np.array(Image.open(f'{OUT}/{name}-{s}.png')) for s in sheets]
+    if only: anims = [a for a in anims if a.split('_')[0] in only]; have = [load(f'{OUT}/{name}-{s}.webp') for s in sheets]
     ss = 4 if name == 'small' else 3; width = lambda a: w if a.split('_')[0] in WIDE or foot > h else int(w * NARROW / 2) * 2
     done = iter(pool.map(frames, [(f'{root}/{s}/{a}_id.png', width(a), h, ss, lo, hi) for a in anims for s in sheets], 8)); meta, strips = {}, {}
     for a in anims:
@@ -60,11 +73,13 @@ def pack(name, only=None):
     for i, s in enumerate(sheets):
         sheet = np.zeros((y + row, W, 4), np.uint8)
         for a, (sx, sy, n, fw, fh, *_) in meta.items(): sheet[sy:sy + fh, sx:sx + n * fw] = strips[a][i]
-        Image.fromarray(sheet).save(f'{OUT}/{name0}-{s}.png', optimize=True)
+        sheets[i] = (sheet, f'{OUT}/{name0}-{s}.webp')
+    pool.starmap(save, sheets, 1); sheets = [None] * len(sheets)
     if style:
         base = json.load(open(f'{OUT}/small.json'))['anims']; assert all(base[a][2] == m[2] for a, m in meta.items()), 'a style must keep the frame counts of the ordinary gaits'
         f = f'{OUT}/styles.json'; have = json.load(open(f)) if os.path.exists(f) else {}; json.dump(have | {name0[6:]: meta}, open(f, 'w'), separators=(',', ':'))
     else: json.dump(dict(anims=meta), open(f'{OUT}/{name}.json', 'w'), separators=(',', ':'))
+    if name0 == 'small': crowd()
     print(name0, len(sheets), 'sheets', W, 'x', y + row, sum(m[2] for m in meta.values()), 'frames')
 
 if __name__ == '__main__':

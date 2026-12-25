@@ -6,6 +6,7 @@
 // ═══════════════════════════════════════════════════════════════════════════
 import { STYLES, styleOf } from './signatures.js';
 import { PITCH, CANVAS } from './game.config.js';
+import STAMP from 'virtual:art';
 
 const { x: PX, y: PY, w: PW, h: PH, midX: MX, midY: MY } = PITCH;
 export const INK = '#10131c';
@@ -26,7 +27,7 @@ export const hash = s => { let h = 7; for (const c of String(s)) h = (h * 31 + c
 const rnd = seed => () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 
 // ── ATLASES ───────────────────────────────────────────────────────────────────
-const atlas = {};
+const atlas = {}, fileOf = f => `./sprites/retro/${f}?v=${STAMP[f] ?? 0}`;
 const loadImage = async src => {
   const r = await fetch(src); if (!r.ok) throw new Error('missing ' + src);
   return createImageBitmap(await r.blob());   // unpacked off the main thread
@@ -47,30 +48,41 @@ const indexed = img => reading = reading.catch(() => {}).then(async () => {
   }
   img.close?.(); return { w, px: out };
 });
-// Card and staff portraits load at once. Match and cutscene sheets (one per head and build) and the star runs (one per head and
-// style) load when somebody needs them: all of them together would be far too much for a phone.
-const FANS = [[0, 1], [1, 1], [2, 1], [3, 1], [6, 1], [7, 1], [0, 0], [3, 2]];        // [hair, build] of the crowd, always loaded
+// The menus need the portraits and the crowd's own small sheets: well under a megabyte, loaded before the game opens. Match and
+// cutscene sheets (one per head and build) and the star runs (one per head and style) load when somebody needs them: all of them
+// together would be far too much for a phone.
+const FANS = [[0, 1], [1, 1], [2, 1], [3, 1], [6, 1], [7, 1], [0, 0], [3, 2]];        // [hair, build] of the crowd; keep in step with CROWD in pack_sprites.py
 const sheetNo = lk => lk.build * HEADS + lk.hair, asking = new Map();
 function fetchSheet(set, no) {
   const A = atlas[set]; if (!A || A.sheets[no]) return Promise.resolve();
-  const src = `./sprites/retro/${set}-${no}.png`;
+  const src = fileOf(`${set}-${no}.webp`);
   if (!asking.has(src)) asking.set(src, loadImage(src).then(indexed).then(sheet => { A.sheets[no] = sheet; }).catch(e => console.warn(e.message)).finally(() => asking.delete(src)));
   return asking.get(src);
 }
-export async function loadArt() {
-  await Promise.all(['small', 'hero', 'card', 'coach', 'styles'].map(async n => {
-    const meta = await (await fetch(`./sprites/retro/${n}.json`)).json();
+/** Everything the menus need. progress(0..1) is told as it comes in. */
+export async function loadArt(progress = () => {}) {
+  const first = { crowd: FANS.map(([hair, build]) => sheetNo({ hair, build })), card: Array.from({ length: HEADS }, (_, h) => h), coach: Array.from({ length: STAFF }, (_, h) => h), small: [], hero: [], styles: [] };
+  const sets = Object.keys(first), all = sets.length + 1 + sets.reduce((n, k) => n + first[k].length, 0); let done = 0; const tick = () => progress(++done / all);
+  const font = Promise.race([document.fonts.load(`8px 'Press Start 2P'`), new Promise(r => setTimeout(r, 3000))]).catch(() => { /* falls back to monospace */ }).then(tick);
+  await Promise.all([font, ...sets.map(async n => {
+    const got = await fetch(fileOf(n + '.json')); if (!got.ok) throw new Error('missing ' + n); const meta = await got.json(); tick();
     if (n === 'styles') { for (const k in meta) atlas['style-' + k] = { anims: meta[k], sheets: [] }; return; }
     atlas[n] = { ...meta, sheets: [] };
-    await Promise.all((n === 'small' ? FANS.map(([hair, build]) => sheetNo({ hair, build })) : n === 'hero' ? [HEADS] : Array.from({ length: n === 'card' ? HEADS : STAFF }, (_, h) => h)).map(h => fetchSheet(n, h)));
-  }));
-  try { await Promise.race([document.fonts.load(`8px 'Press Start 2P'`), new Promise(r => setTimeout(r, 3000))]); } catch { /* falls back to monospace */ }
+    await Promise.all(first[n].map(no => fetchSheet(n, no).then(tick)));
+  })]);
+}
+/** Once the game is open: one body of each size to stand in for anybody whose own sheet is not here yet. */
+export const loadStandIns = () => fetchSheet('small', HEADS).then(() => fetchSheet('hero', HEADS));
+/** Fetch these players' sheets into the phone's store without unpacking them, one at a time, so their match opens quickly. */
+export async function warm(looks) {
+  const files = new Set(looks.flatMap(lk => [`small-${sheetNo(lk)}`, `hero-${sheetNo(lk)}`, ...(lk.style ? [`style-${lk.style}-${lk.hair}`] : [])]));
+  for (const f of files) try { await (await fetch(fileOf(f + '.webp'), { priority: 'low' })).blob(); } catch { return; }
 }
 /** Get the sheets these looks need, and let go of the ones nobody does. */
 export function prepare(looks) {
-  const keep = new Map([['small', new Set(FANS.map(([hair, build]) => sheetNo({ hair, build })))], ['hero', new Set([HEADS])]]), want = (set, no) => (keep.get(set) ?? keep.set(set, new Set()).get(set)).add(no);
+  const keep = new Map([['small', new Set([HEADS])], ['hero', new Set([HEADS])]]), want = (set, no) => (keep.get(set) ?? keep.set(set, new Set()).get(set)).add(no);
   for (const lk of looks) { want('small', sheetNo(lk)); want('hero', sheetNo(lk)); if (lk.style) want('style-' + lk.style, lk.hair); }
-  for (const set in atlas) if (set !== 'card' && set !== 'coach') atlas[set].sheets.forEach((_, no) => { if (!keep.get(set)?.has(no)) delete atlas[set].sheets[no]; });
+  for (const set in atlas) if (set !== 'card' && set !== 'coach' && set !== 'crowd') atlas[set].sheets.forEach((_, no) => { if (!keep.get(set)?.has(no)) delete atlas[set].sheets[no]; });
   return Promise.all([...keep].flatMap(([set, nos]) => [...nos].map(no => fetchSheet(set, no))));
 }
 
@@ -123,7 +135,7 @@ export function coachLook(name, who, col) {
 const suit = (shirt, i) => look(0, { skin: ['#7a4a28', '#8f5a34'][i], hairCol: i ? '#8b8b90' : '#17110f', shirt, trim: '#f4f1e4', shorts: '#232838', sock: '#232838', legs: '#232838', arm: shirt });
 
 // Recoloured strip of one animation, painted once per look.
-const strips = new Map();
+const strips = new Map(); let blank;
 function strip(set, lk, anim) {
   const key = set + anim + lk.key; let s = strips.get(key);
   if (s) { strips.delete(key); strips.set(key, s); return s; }           // most recently used go to the back
@@ -132,11 +144,12 @@ function strip(set, lk, anim) {
   if (styled) fetchSheet(styled, lk.hair); if (!S.sheets[at]) fetchSheet(set, at);
   // Not here yet: his ordinary run, or anybody's body, until it is. Never kept.
   const A = styled && atlas[styled].sheets[lk.hair] ? atlas[styled] : S, src = A !== S ? A.sheets[lk.hair] : S.sheets[at] ?? S.sheets[HEADS] ?? S.sheets.find(Boolean), draft = !!(styled && A === S || !styled && !S.sheets[at]);
+  if (!src) return blank ??= Object.assign(mkCanvas(1, 1), { n: 1, w: 1, h: 1, ox: 0, oy: 1 });   // nothing at all yet: leave the spot empty for a moment
   if (draft && (s = strips.get(key + '?'))) return s;
   if (strips.size >= 600) for (const k of [...strips.keys()].slice(0, 60)) strips.delete(k);
   const [sx, sy, n, w, h, ox, oy] = A.anims[anim];
   s = mkCanvas(w * n, h); const g = s.getContext('2d');
-  const pal = lk.parts.map((c, i) => { const [r, gr, b] = rgb(set !== 'small' && i === 12 ? '#f4f4f0' : c);   // hero slot 12 = eye whites
+  const pal = lk.parts.map((c, i) => { const [r, gr, b] = rgb(set !== 'small' && set !== 'crowd' && i === 12 ? '#f4f4f0' : c);   // hero slot 12 = eye whites
     return i === lk.parts.length - 1 ? [[r, gr, b], [r, gr, b], [r, gr, b]]
     : [[r * .68, gr * .68, b * .76 + 6], [r, gr, b], [r * 1.16 + 10, gr * 1.16 + 10, b * 1.12 + 8]]; });
   const d = g.createImageData(w * n, h), q = d.data;
@@ -320,7 +333,7 @@ export function drawCrowd(g, t, mood, sadTeam, view) {
   const W = WORLD.x1 - SEEN1, H = WORLD.y1 - WORLD.y0;
   if (!farArt) farArt = [WORLD.x0, SEEN1].map(x0 => {
     const c = mkCanvas(W, H), a = c.getContext('2d'); a.translate(-x0, -WORLD.y0);
-    for (const f of far) if (f.x > x0 - 12 && f.x < x0 + W + 12) sprite(a, 'small', f.look, f.kind === 'low' ? 'idle_back' : f.kind === 'side' ? 'idle_side' : 'idle_front', 0, f.x, f.y, f.dir < 0);
+    for (const f of far) if (f.x > x0 - 12 && f.x < x0 + W + 12) sprite(a, 'crowd', f.look, f.kind === 'low' ? 'idle_back' : f.kind === 'side' ? 'idle_side' : 'idle_front', 0, f.x, f.y, f.dir < 0);
     a.fillStyle = 'rgba(12,15,28,.5)'; a.fillRect(x0, WORLD.y0, W, H);
     return c;
   });
@@ -334,13 +347,13 @@ export function drawCrowd(g, t, mood, sadTeam, view) {
     else if (f.team === sadTeam && f.seed < .7) a = f.kind === 'side' ? 'sad_side' : 'sad_front';
     else if (up) { a = f.kind === 'side' ? 'cheer_side' : 'cheer_front'; k = beat % 8; }
     else if (f.kind === 'top' && f.seed > .86) { a = 'clap_front'; k = Math.floor(t / 10 + f.ph) & 1; }
-    sprite(g, 'small', f.look, a, k, f.x, f.y + dy, f.dir < 0);
+    sprite(g, 'crowd', f.look, a, k, f.x, f.y + dy, f.dir < 0);
     if (f.flag) { const w = Math.round(Math.sin(t * .09 + f.ph) * 2), X = Math.round(f.x) + 7, Y = f.y - 46; g.fillStyle = '#d9d2bd'; g.fillRect(X, Y, 1, 24); ['#0a8f4c', '#f4f1e4', '#0a8f4c'].forEach((c, i) => { g.fillStyle = c; g.fillRect(X + 1 + i * 5, Y + (i === 1 ? w : i === 2 ? -w : 0), 5, 9); }); }
   }
 }
-export function drawExtras(g, t) { extras.forEach(([x, a, lk, rate], i) => { x = lean(x, 40); shadow(g, x, 40, 6); sprite(g, 'small', lk, a, t / rate + i, x, 40); }); }
+export function drawExtras(g, t) { extras.forEach(([x, a, lk, rate], i) => { x = lean(x, 40); shadow(g, x, 40, 6); sprite(g, 'crowd', lk, a, t / rate + i, x, 40); }); }
 const MGR = { calm: ['idle_front', 16], celebrate: ['cheer_front', 5], disappointed: ['sad_front', 14], point: ['point_side', 14], clap: ['clap_front', 9] };
-export function drawManager(g, x, y, shirt, i, pose, t) { const [a, rate] = MGR[pose] ?? MGR.calm; shadow(g, x, y, 6); sprite(g, 'small', suit(shirt, i), a, t / rate, x, y, i === 1); }
+export function drawManager(g, x, y, shirt, i, pose, t) { const [a, rate] = MGR[pose] ?? MGR.calm; shadow(g, x, y, 6); sprite(g, 'crowd', suit(shirt, i), a, t / rate, x, y, i === 1); }
 export function shadow(g, x, y, r = 7) { ellipse(g, x, y, r, 2, 'rgba(8,28,10,.38)'); }
 
 // ── CUTSCENES ─────────────────────────────────────────────────────────────────

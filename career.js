@@ -66,6 +66,11 @@ const save = () => { try { localStorage.setItem(SAVE, JSON.stringify(S)); } catc
 export const init = h => { hooks = h; };
 export const exists = () => !!(S || read(SAVE)?.version === 2 || read(OLD)?.version === 1);
 export const state = () => S;
+/** The saved first ten, dressed for a match: whose pictures to fetch ahead of time. */
+export function squadLooks() {
+  const d = S ?? read(SAVE); if (!d?.squad || !ALL_TEAMS[d.team]) return [];
+  return d.squad.filter(p => p.slot >= 0).map(p => RETRO.playerLook({ name: p.name, role: p.role, natural: p.role, face: p.look, alt: p.alt, star: famous(p), team: 'home' }, ALL_TEAMS[d.team].colors));
+}
 
 const avg = p => ATTR.reduce((s, [k]) => s + p[k], 0) / ATTR.length;
 const stars = p => clamp(Math.round(avg(p)) / 2, .5, 5);

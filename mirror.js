@@ -1,6 +1,6 @@
 // The friend's screen. One phone plays the match and sends pictures of it; the other paints them a moment later.
 // This file packs a picture into about 200 bytes, unpacks it, and works out what to show between two of them.
-const MEN = 20, HEAD = 50, MAN = 9, clamp = (v, a, b) => Math.max(a, Math.min(b, v)), mix = (a, b, k) => a + (b - a) * k;
+const MEN = 20, HEAD = 50, MAN = 10, clamp = (v, a, b) => Math.max(a, Math.min(b, v)), mix = (a, b, k) => a + (b - a) * k;
 export const PHASES = ['kickoff', 'play', 'goal', 'end'], KINDS = [null, 'curl', 'trivela', 'dip', 'knuckle'];
 const bits = (...f) => f.reduce((n, b, i) => n | (b ? 1 << i : 0), 0);
 
@@ -8,23 +8,23 @@ const bits = (...f) => f.reduce((n, b, i) => n | (b ? 1 << i : 0), 0);
 export function pack(s) {
   const nets = s.nets.map(n => n ?? []), v = new DataView(new ArrayBuffer(HEAD + MEN * MAN + nets[0].length + nets[1].length)), b = s.ball; let o = 0;
   const u8 = n => v.setUint8(o++, n), i8 = n => v.setInt8(o++, clamp(Math.round(n), -127, 127)), i16 = n => { v.setInt16(o, clamp(Math.round(n), -32767, 32767)); o += 2; }, u32 = n => { v.setUint32(o, n); o += 4; };
-  u8(1); u32(s.t); u32(Math.round(s.sim * 16)); i16(s.timer * 50); u8(PHASES.indexOf(s.phase)); i8(s.own); i8(s.to); u8(s.ctrl[0]); u8(s.ctrl[1]);
+  u8(3); u32(s.t); u32(Math.round(s.sim * 16)); i16(s.timer * 50); u8(PHASES.indexOf(s.phase)); i8(s.own); i8(s.to); u8(s.ctrl[0]); u8(s.ctrl[1]);
   i16(b.x * 16); i16(b.y * 16); i16(b.z * 16); v.setFloat32(o, b.spin); o += 4; i8(b.squash * 100); i8(b.nudge[0] * 16); i8(b.nudge[1] * 16);
   u8(bits(b.onFire, b.curve, !!b.land)); u8(Math.max(0, KINDS.indexOf(b.kind ?? null))); i16((b.land?.x ?? 0) * 8); i16((b.land?.y ?? 0) * 8);
   u8(s.charge == null ? 255 : clamp(Math.round(s.charge * 150), 0, 254)); u8(Math.round(s.slow * 255)); u8(bits(s.show, s.mine, s.theirs)); u8(nets[0].length ? 1 : 0); u8(nets[1].length ? 1 : 0); v.setUint16(o, nets[0].length || nets[1].length); o = HEAD;
-  for (const m of s.men) { i16(m.x * 16); i16(m.y * 16); u8(m.anim); u8(clamp(Math.floor(m.frame * 8), 0, 255)); u8(bits(m.flip, m.ctrl, m.dash, m.feint, m.dim)); i8(m.lean); u8(clamp(Math.ceil(m.stamina), 0, 100)); }
+  for (const m of s.men) { i16(m.x * 16); i16(m.y * 16); i16(m.anim); u8(clamp(Math.floor(m.frame * 8), 0, 255)); u8(bits(m.flip, m.ctrl, m.dash, m.feint, m.dim)); i8(m.lean); u8(clamp(Math.ceil(m.stamina), 0, 100)); }
   for (const n of nets) for (const k of n) i8(k * 4);
   return v.buffer;
 }
 export function unpack(buf) {
-  const v = new DataView(buf); if (v.byteLength < HEAD + MEN * MAN || v.getUint8(0) !== 1) return null; let o = 1;
+  const v = new DataView(buf); if (v.byteLength < HEAD + MEN * MAN || v.getUint8(0) !== 3) return null; let o = 1;
   const u8 = () => v.getUint8(o++), i8 = () => v.getInt8(o++), i16 = () => { o += 2; return v.getInt16(o - 2); }, u32 = () => { o += 4; return v.getUint32(o - 4); };
   const s = { t: u32(), sim: u32() / 16, timer: i16() / 50, phase: PHASES[u8()], own: i8(), to: i8(), ctrl: [u8(), u8()] };
   const b = s.ball = { x: i16() / 16, y: i16() / 16, z: i16() / 16, spin: 0 }; b.spin = v.getFloat32(o); o += 4; b.squash = i8() / 100; b.nudge = [i8() / 16, i8() / 16];
   const f = u8(); b.onFire = !!(f & 1); b.curve = !!(f & 2); b.kind = KINDS[u8()] ?? null; const lx = i16() / 8, ly = i16() / 8; b.land = f & 4 ? { x: lx, y: ly } : null;
   const c = u8(); s.charge = c === 255 ? null : c / 150; s.slow = u8() / 255; const g = u8(); s.show = !!(g & 1); s.mine = !!(g & 2); s.theirs = !!(g & 4);
   const awake = [u8(), u8()], n = v.getUint16(o); if (HEAD + MEN * MAN + n * (awake[0] + awake[1]) !== v.byteLength) return null; o = HEAD;
-  s.men = Array.from({ length: MEN }, () => { const m = { x: i16() / 16, y: i16() / 16, anim: u8(), frame: u8() / 8 }, k = u8(); m.flip = !!(k & 1); m.ctrl = !!(k & 2); m.dash = !!(k & 4); m.feint = !!(k & 8); m.dim = !!(k & 16); m.lean = i8(); m.stamina = u8(); return m; });
+  s.men = Array.from({ length: MEN }, () => { const m = { x: i16() / 16, y: i16() / 16, anim: i16(), frame: u8() / 8 }, k = u8(); m.flip = !!(k & 1); m.ctrl = !!(k & 2); m.dash = !!(k & 4); m.feint = !!(k & 8); m.dim = !!(k & 16); m.lean = i8(); m.stamina = u8(); return m; });
   s.nets = awake.map(a => a ? Float32Array.from({ length: n }, () => i8() / 4) : null);
   return s;
 }

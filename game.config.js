@@ -533,6 +533,30 @@ export const UI = {
 // ── GAME BALANCE ──────────────────────────────────────────────────────────────
 //  High-level dials. Raise cpuAggression to make the AI harder;
 //  raise skillCooldownScale to make skill usage rarer.
+// ── FIRST TOUCH ──────────────────────────────────────────────────────────────
+// How a player takes a ball that comes to him, always on into the way he wants to go (planTake in index.html, poses in art/blender/touches.py).
+// hit: frames until he meets it. frames: all of it. kick: px a frame it leaves him at. z: height band he can meet it in, at: where it then sits
+// [px in front, px down the screen, px up]. up/fall: how it leaves him in the air. foot: the drawn foot at contact, [px in front, px up], per view.
+export const TAKES = {
+  take:      { hit: 9,  frames: 26, kick: 3.0, foot: { side: [5, 1], front: [3, 0], back: [-1, 3], dfront: [4, 0], dback: [2.5, 2] } },      // inside of the foot
+  takeout:   { hit: 9,  frames: 26, kick: 3.1, foot: { side: [1, 0], front: [-9, 0], back: [11, 4], dfront: [-5, 0], dback: [11, 1.5] } },     // outside, going across
+  takesole:  { hit: 9,  frames: 29, kick: 2.5, foot: { side: [6, 1.5], front: [0, .5], back: [3, 5], dfront: [3, 1], dback: [7, 4] } },        // sole on top, then rolled out
+  takespin:  { hit: 9,  frames: 31, kick: 2.7, foot: { side: [2, 1], front: [3, 1], back: [-3, 2], dfront: [3, 1], dback: [-1, 2] } },         // dragged round and away behind him
+  heelflick: { hit: 9,  frames: 41, kick: 1.4, drag: 0.012, up: 5.2, fall: 0.34, pose: 22, foot: { side: [-10, 5], front: [-3, 5], back: [-2, 4], dfront: [-7, 5], dback: [-9, 4] } },   // over the defender's head
+  chest:     { hit: 10, frames: 34, kick: 2.1, z: [20, 31], at: [6, 2, 25], up: 0.5, fall: 0.22 },
+  thigh:     { hit: 10, frames: 32, kick: 2.2, z: [11, 21], at: [9, 3, 17], up: 1.0, fall: 0.22 },
+  pluck:     { hit: 11, frames: 31, kick: 2.4, z: [11, 22], at: [16, 3, 17], up: -1.0, fall: 0.15 },     // killed on the instep with his leg right up
+};
+export const TOUCH = {
+  drag: 0.06,                 // how quickly the grass slows the ball after the touch
+  reach: 1.75,                // px a frame he can move to be in the right spot for it
+  flair: [5.0, 0.6, 0.25, 0.15],   // [rating to be called good on the ball, weight of passing, speed, shooting]. Stars are always a step above
+  tight: 15,                  // an opponent this close to where it arrives: no time for any of this, just win it
+  over: [13, 58],             // px to a man standing in the way for the heel flick over him
+  pull: 0.88,                 // how much a pass on its way to you runs you on to it (the rest is your stick)
+  still: 0.4,                 // share of the usual push when you are not going anywhere
+  names: { heelflick: 'OVER HIS HEAD!', takespin: 'SPINS AWAY!', pluck: 'VELCRO TOUCH!' },
+};
 // ── MOVES ON THE BALL ────────────────────────────────────────────────────────
 // Read off the left stick: how fast you go, how sharply it turns and who is near.
 //   path: [time 0-1, px in front of the player, px towards the kicking foot] — the
@@ -843,7 +867,7 @@ export const BALANCE = {
     maxSpeed:          9.5,
     interceptSpeed:   1.1,   // px/frame an opponent is assumed to close in while the ball travels
     receiveBonus:        5,   // extra pickup radius for the intended receiver
-    maxReceiveFrames:  110,   // receiver stops chasing after this long
+    maxReceiveFrames:  200,   // receiver stops chasing after this long
     shieldEndSpeed:    2.2,   // charged shots can be picked up by outfield players below this speed
   },
 

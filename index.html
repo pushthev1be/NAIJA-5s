@@ -11,17 +11,22 @@
 <link rel="apple-touch-icon" href="./icon-180.png">
 <title>Naija 5s — Super League</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Orbitron:wght@900&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Orbitron:wght@900&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 html,body{width:100%;height:100%;background:#050A05;overflow:hidden;display:flex;align-items:center;justify-content:center;touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 #g{image-rendering:pixelated;image-rendering:crisp-edges;display:block;position:fixed;inset:0;width:100%;height:100%}
+#boot{position:fixed;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#101632;color:#ffce56;font:bold 26px 'Press Start 2P',monospace;transition:opacity .25s}
+#boot i{display:block;width:min(240px,60vw);height:14px;padding:2px;border:2px solid #fff5c8;box-sizing:border-box}
+#boot b{display:block;height:100%;width:4%;background:#00c960;transition:width .15s}
+#boot small{font-size:9px;font-weight:normal;color:#8fa0c8}
 </style>
 </head>
 <body>
 <canvas id="g"></canvas>
+<div id="boot">NAIJA 5S<i><b></b></i><small>LACING UP THE BOOTS</small></div>
 <script type="module">
-import { CANVAS, PITCH, PHYSICS, RULES, MOVEMENT, POWER, SKILLS, TEAMS, ALL_TEAMS, UI, BALANCE, MOVES, REPLAY, ACTS, PASS_INPUT, FINISH, SHOT_INPUT, SHOTS, NET, SHOT_HEIGHT, ONLINE } from './game.config.js';
+import { CANVAS, PITCH, PHYSICS, RULES, MOVEMENT, POWER, SKILLS, TEAMS, ALL_TEAMS, UI, BALANCE, MOVES, REPLAY, ACTS, PASS_INPUT, FINISH, SHOT_INPUT, SHOTS, NET, SHOT_HEIGHT, ONLINE, TAKES, TOUCH } from './game.config.js';
 import { HANDS } from './keeper-hands.js';
 import * as RETRO from './retro.js';
 import { drawGoal, tickNets, catchBall, releaseBall, rattle, resetNets, netShape, poseNets } from './net.js';
@@ -532,6 +537,7 @@ function playerPose(p){
     const A=ACTS[p.act.name], a=actAnim(p);
     return[a,Math.min(1,p.act.t/A.frames)*(RETRO.frameCount('small',a)-0.01)];
   }
+  if(p.take){const pose=takePose(p.take);if(pose)return pose;}
   const sorry=!gk&&regretPose(p,p._speed||0); if(sorry)return sorry;
   if(gk&&ball.owner===p)return['hold_side',slow/2];
   const slide=fxT-(p.tackleAt??-100);
@@ -593,7 +599,7 @@ function actAnim(p){
   const a=Math.atan2(Math.abs(face[1]),Math.abs(face[0]))*180/Math.PI, r=a<24?'':a<68||name!=='pass'?'d':'0';
   return name+(r===''?'_side':(r==='d'?'_d':'_')+(face[1]>0?'front':'back'));
 }
-const facingLeft=p=>p._eyes?ball.x<p.x:p.fall?p.fall.flip:p.reel&&fxT-p.reel.at<REEL?p.reel.flip:p.dive?p.dive.flip:p.act?.face?p.act.face[0]<0:p.act?.flip??p.dir<0;
+const facingLeft=p=>p.take?takeView(p.take).flip:p._eyes?ball.x<p.x:p.fall?p.fall.flip:p.reel&&fxT-p.reel.at<REEL?p.reel.flip:p.dive?p.dive.flip:p.act?.face?p.act.face[0]<0:p.act?.flip??p.dir<0;
 // The player whose SKILL move is playing: time slows and the camera leans in so it can be read.
 const showman=()=>FRIEND.watching()?seen?.show:phase!=='play'||cpuTestMode?null:[home[ctrlIdx],p2Mode?away[ctrlIdx2]:null].find(p=>p?.controlled&&p.move?.skill)??null;
 const shadowOf=anim=>/^(dive|divelow|palm|smother|gather|slide|trip)_/.test(anim)?13:7;
@@ -769,7 +775,7 @@ function setDropBall(){
   TAPE.wipeTape();
   const o=ball.owner, team=(o??ball.passTo??lastPass?.p??lastKicker)?.team??'home', D=BALANCE.dropBall;
   const x=clamp(ball.x,PX+D.fromGoal,PX+PW-D.fromGoal), y=clamp(ball.y,PY+D.fromSide,PY+PH-D.fromSide), side=team==='home'?1:-1, mine=team==='home'?home:away;
-  for(const p of[...home,...away])Object.assign(p,{fall:null,reel:null,move:null,act:null,first:null,dive:null,dash:null,show:null,vx:0,vy:0,missT:0,feinted:false,state:'idle'});
+  for(const p of[...home,...away])Object.assign(p,{fall:null,reel:null,move:null,take:null,act:null,first:null,dive:null,dash:null,show:null,vx:0,vy:0,missT:0,feinted:false,state:'idle'});
   const taker=mine.filter(p=>p.role!=='gk').sort((a,b)=>Math.hypot(a.x-x,a.y-y)-Math.hypot(b.x-x,b.y-y))[0];
   for(const p of[...home,...away]){
     if(p.role==='gk'){p.x=(p.team==='home'?PX+14:PX+PW-14);p.y=MY;p.dir=p.team==='home'?1:-1;continue;}
@@ -1107,7 +1113,7 @@ function tickPossession(dt){
   const sp=Math.hypot(ball.vx,ball.vy);
   if(ball.owner)ball.land=null; else if(ball.land&&(ball.land.t-=dt)<=0)ball.land=null;
   if(ball.owner||sp<BALANCE.pass.shieldEndSpeed&&ball.z<8)endShot();   // a dink is slow but still a shot
-  if(ball.passTo){ball.passT+=dt;if(ball.owner||sp<0.3||ball.passT>BALANCE.pass.maxReceiveFrames)ball.passTo=null;}
+  if(ball.passTo){ball.passT+=dt;const m=ball.passTo;if(ball.owner||ball.passT>BALANCE.pass.maxReceiveFrames||sp<0.3&&(m.team==='home'?away:home).some(o=>o.role!=='gk'&&dst(o,ball)<dst(m,ball)))ball.passTo=null;}
   if(ball.owner!==prevOwner){
     const o=ball.owner; prevOwner=o;possT=0;
     if(o){o.receivedAt=lastPass&&lastPass.p.team===o.team&&lastPass.p!==o?fxT:null; if(!lastPass||lastPass.p.team!==o.team)chain.home=chain.away=0;}
@@ -1125,7 +1131,7 @@ function resetPossession(){
 // How long each kind of fall takes, in frames: going down, lying there, getting up.
 const FALLS={trip:{down:24,lie:10,up:30},buckle:{down:24,lie:12,up:24}}, SLIDE=34, HOP=28, REEL=38;
 function fallOver(p,kind,dx){
-  p.fall={kind,t:0,flip:dx<0}; p.act=p.move=p.first=p.dash=p.show=p.reel=null; p.activeSkill=null; p.planted=false; p.feinted=false;
+  p.fall={kind,t:0,flip:dx<0}; p.act=p.move=p.take=p.first=p.dash=p.show=p.reel=null; p.activeSkill=null; p.planted=false; p.feinted=false;
   if(kind==='trip')spawnDust(p.x+Math.sign(dx)*8,p.y+6,p.vx,p.vy,5);
 }
 function tickFalls(dt){
@@ -1141,7 +1147,7 @@ function rollTackle(p,carrier,bonus=0){
   const D=BALANCE.duel, ST=BALANCE.stamina;
   stampStreak(p.x,p.y+8,carrier.x,carrier.y+8);
   p.stamina=Math.max(0,p.stamina-ST.tackleCost);
-  let ch=D.baseChance+D.perPoint*(p.at.tac-carrier.at.sta)+D.perCm*(p.cm-carrier.cm)+bonus-(carrier.move||carrier.act?.name==='dragpass'&&!carrier.act.done?D.inMove:0);   // stamina and size are strength on the ball
+  let ch=D.baseChance+D.perPoint*(p.at.tac-carrier.at.sta)+D.perCm*(p.cm-carrier.cm)+bonus-(carrier.move||carrier.take||carrier.act?.name==='dragpass'&&!carrier.act.done?D.inMove:0);   // stamina and size are strength on the ball
   if(carrier.stamina<ST.fatigueBelow)ch+=D.tiredCarrierBonus;
   if(p.stamina<ST.fatigueBelow)ch-=D.tiredTacklerPenalty;
   if(Math.random()<clamp(ch,D.min,D.max)){
@@ -1277,9 +1283,17 @@ function armFirst(p,what,at=fxT){
   }
   p.first={what,at,name};
 }
-function ballIn(n){const b={...ball};for(let i=0;i<n;i++)advanceFlight(b,1,false);return b;}
+// Where the ball will be n frames from now. Everyone asks about the same ball, so its path is worked out once until something changes it.
+const course={of:null,x:0,y:0,z:0,vx:0,vy:0,vz:0,at:[]};
+function flight(){
+  const a=course, b=ball; if(a.of!==b||a.x!==b.x||a.y!==b.y||a.z!==b.z||a.vx!==b.vx||a.vy!==b.vy||a.vz!==b.vz){a.of=b;a.x=b.x;a.y=b.y;a.z=b.z;a.vx=b.vx;a.vy=b.vy;a.vz=b.vz;a.at=[{...b}];}
+  return a.at;
+}
+function onCourse(at,n){while(at.length<=n){const c={...at[at.length-1]};advanceFlight(c,1,false);at.push(c);}return at[n];}
+const ballIn=n=>onCourse(flight(),n);
 function tickFirst(p,inp){
   const F=p.first; if(!F||p.act)return;
+  if(p.take&&ball.owner===p&&ball.z>6)return;
   if(ball.owner&&ball.owner!==p||fxT-F.at>90||p.missT>0){p.first=null;return;}
   if(ball.owner===p){
     if(F.what==='pass')return;   // passButton plays it
@@ -1363,7 +1377,7 @@ function dink(p,inp){
 function skillButton(p,inp,cs,foes){
   if(!cs.chord&&(inp.skill||inp.passHeld&&inp.kickHeld)){
     const busy=p.act&&!p.act.done&&p.act.human!==true;
-    if(ball.owner===p&&!p.move?.skill&&!busy&&p.kickCD<=0&&p.missT<=0){
+    if(ball.owner===p&&!p.move?.skill&&(!p.take||p.take.done&&ball.z<3)&&!busy&&p.kickCD<=0&&p.missT<=0){
       cs.chord=true;cs.solo=!!inp.skill;cs.waitKick=inp.kickHeld;cs.kickState='idle';cs.kickCharge=0;p.act=null;
       skillMove(p,inp,foes);
     }else if(ball.passTo===p&&!ball.owner&&!p.act){cs.chord=true;cs.solo=!!inp.skill;cs.waitKick=inp.kickHeld;p.first=null;tryDummy(p,null);}
@@ -1390,21 +1404,134 @@ function skillMove(p,inp,foes){
   sndTap();
 }
 // Where a player should go to meet the ball: the landing spot while it is in the air, otherwise along its path.
-function meetPoint(p,frames){
+function meetPoint(p,frames,stick=null){
   if(p.first&&ball.z>6){   // he means to strike it in the air: go to where he can
-    const b={...ball};
-    for(let n=1;n<70;n++){advanceFlight(b,1,false);if(n>8&&b.vz<0&&b.z<28&&dst(p,b)<=n*1.7+10)return{x:b.x,y:b.y};if(b.z<=0)break;}
+    for(let n=1;n<70;n++){const b=ballIn(n);if(n>8&&b.vz<0&&b.z<28&&dst(p,b)<=n*1.7+10)return{x:b.x,y:b.y};if(b.z<=0)break;}
   }
+  const best=p.role&&p.role!=='gk'&&earliest(p,stick); if(best)return best;
   if(ball.land&&ball.z>8)return{x:ball.land.x+ball.vx*3,y:ball.land.y+ball.vy*3};
   const t=Math.min(frames,dst(p,ball)/Math.max(1,Math.hypot(ball.vx,ball.vy)));
   return{x:ball.x+ball.vx*t,y:ball.y+ball.vy*t};
 }
 
+// The first spot on its way where he can be in time, at a height he can take it. With the stick held he lets it run a little that way.
+function earliest(p,stick){
+  const foes=p.team==='home'?away:home, step=1.55*rate(p,'pace'), at=flight(), high=ball.z>9||ball.vz>0.6, [lo,hi]=high?TAKES[likes(p)].z:[14,26]; let best=null, score=-1e9, end=70;
+  if(high)stick=null;   // up in the air he goes to meet it, at the height he likes
+  for(let n=1;n<=end;n++){
+    const b=onCourse(at,n); if(b.x<PX+4||b.x>PX+PW-4||b.y<PY+4||b.y>PY+PH-4)break;
+    const d=Math.hypot(b.x-p.x,b.y-p.y); if(b.z>5&&!(b.vz<0&&b.z>lo+1&&b.z<hi-1)||d>n*step+6)continue;
+    if(!best)end=Math.min(end,n+12);
+    if(best&&foes.some(o=>Math.hypot(b.x-o.x,b.y-o.y)<n*1.3+16))break;
+    const v=(stick?(b.x-p.x)*stick[0]+(b.y-p.y)*stick[1]:0)-n*1.6; if(v>score){score=v;best={x:b.x,y:b.y};}
+  }
+  return best;
+}
+
+// ── FIRST TOUCH ──────────────────────────────────────────────────────────────
+// Just before the ball gets to him he picks a way to take it (TAKES). He steps so that the drawn foot, thigh or chest is where the ball
+// will be, meets it, and it goes off the way he wants to go with him running after it.
+const takers=()=>[...home,...away].find(p=>p.take&&!p.take.done);
+const beingTaken=()=>{const p=takers();return!!p&&dst(p,ball)<PRAD+BRAD+PHYSICS.ball.pickupRadius+BALANCE.pass.receiveBonus;};   // it is as good as his
+const flairOf=p=>{const[at,a,b,c]=TOUCH.flair;return p.star?2:p.at.pas*a+p.at.spd*b+p.at.sho*c>=at?1:0;};
+const angleTo=(a,b)=>Math.atan2(a[0]*b[1]-a[1]*b[0],a[0]*b[0]+a[1]*b[1]);
+// Where to take it when nobody says: up the pitch, wherever there is room
+function wayOut(p,foes){
+  const goalX=p.team==='home'?PX+PW:PX, base=Math.atan2(MY-p.y,goalX-p.x), men=foes.filter(o=>o.role!=='gk'&&!o.fall); let best=null, top=-1e9;
+  for(const a of [0,.5,-.5,1,-1,1.6,-1.6,2.4,-2.4]){
+    const x=Math.cos(base+a), y=Math.sin(base+a), X=p.x+x*45, Y=p.y+y*45; if(X<PX+14||X>PX+PW-14||Y<PY+14||Y>PY+PH-14)continue;
+    const v=Math.min(60,...men.map(o=>Math.hypot(o.x-X,o.y-Y)))-Math.abs(a)*13; if(v>top){top=v;best=[x,y];}
+  }
+  return best??[Math.cos(base),Math.sin(base)];
+}
+// How he fancies a high one: settled once per pass
+function likes(p){
+  const by=lastPass??ball; if(p.tookPass===by)return p.liking;
+  const f=flairOf(p), r=Math.random(); p.tookPass=by; return p.liking=f===2?(r<.45?'pluck':r<.8?'chest':'thigh'):f?(r<.2?'pluck':r<.65?'chest':'thigh'):r<.6?'chest':'thigh';
+}
+function planTake(p,foes,stick){
+  if(ball.owner||ball.shielded||ball.inGoal||p.act||p.first||p.fall||p.feinted||p.kickCD>0||p.missT>0||p.role==='gk'||phase!=='play'||takers())return;
+  const sp=Math.hypot(ball.vx,ball.vy), mine=ball.passTo===p;
+  if(!mine&&(ball.passTo||sp<0.9&&ball.z<8)||dst(p,ball)>95)return;
+  const flair=flairOf(p), run=Math.hypot(p.vx,p.vy), men=foes.filter(o=>o.role!=='gk'&&!o.fall&&!o.feinted);
+  likes(p);
+  const h=run>0.5?[p.vx/run,p.vy/run]:nrm(ball.x-p.x,ball.y-p.y), near=ballIn(9);
+  let e=stick?nrm(...stick):run>0.9&&!men.some(o=>dst(o,p)<40)?h:wayOut(p,foes);
+  const turn=Math.abs(angleTo(h,e)), ahead=men.map(o=>[dst(o,{x:near.x,y:near.y}),angleTo(e,[o.x-near.x,o.y-near.y]),o]).filter(([d,a])=>d>TOUCH.over[0]&&d<TOUCH.over[1]&&Math.abs(a)<0.75).sort((a,b)=>a[0]-b[0])[0];
+  const r=(p.hx*7.3+(lastPass?.at??0)*0.37)%1, low=[];   // one choice per pass, not a new one every frame
+  if(ahead&&r<[0,.3,.8][flair]&&Math.hypot((p.team==='home'?PX+PW:PX)-p.x,MY-p.y)>90)low.push('heelflick');
+  if(turn>2)low.push(flair===2||flair&&r<.6?'takespin':'takesole');
+  else if(turn>0.8)low.push(flair||r<.5?'takeout':'take');
+  else low.push(flair===2?(r<.4?'take':r<.72?'takeout':r<.9?'takesole':'takespin'):flair&&r<.3?'takeout':'take');
+  const high=[p.liking,...['thigh',flair?'pluck':'chest'].filter(k=>k!==p.liking)], air=ball.z>9||ball.vz>0.6;
+  for(const name of air?[...high,...low]:low){
+    const T=TAKES[name], b=ballIn(T.hit), [lo,hi]=T.z??[-1,5]; if(b.z<lo||b.z>(T.z&&name!==p.liking?16:hi)||air&&b.vz>0)continue;
+    if(b.x<PX+6||b.x>PX+PW-6||b.y<PY+6||b.y>PY+PH-6)continue;
+    if(men.some(o=>Math.hypot(o.x-b.x,o.y-b.y)<TOUCH.tight))return;                     // heavily contested
+    const t={name,t:0,h,e,men:name==='heelflick'?ahead?.[2]:null,push:stick||!p.controlled||run>0.9?1:TOUCH.still,turn:angleTo(h,e)}, off=takeSpot(t), P1=[b.x-off[0],b.y-off[1]];
+    if(Math.hypot(P1[0]-p.x,P1[1]-p.y)>T.hit*TOUCH.reach+2)continue;
+    t.P0=[p.x,p.y]; t.V0=[p.vx*T.hit,p.vy*T.hit]; t.P1=[clamp(P1[0],PX+PRAD,PX+PW-PRAD),clamp(P1[1],PY+PRAD,PY+PH-PRAD)];
+    const pace=1.1*t.push; t.V1=[lerp(p.vx,e[0]*pace,.6)*T.hit,lerp(p.vy,e[1]*pace,.6)*T.hit];
+    p.take=t; p.move=null; p.planted=false; p.dash=p.show=null; return;
+  }
+}
+// Which angle he is drawn from: the way he was going, coming round to the way he takes it
+function takeView(t){
+  const T=TAKES[t.name], k=clamp((t.t-T.hit*0.8)/(t.name==='takespin'?14:11),0,1), a=Math.atan2(t.h[1],t.h[0])+t.turn*k*k*(3-2*k), x=Math.cos(a), y=Math.sin(a);
+  if(Math.abs(x)>0.12)t.flip=x<0; else t.flip??=t.e[0]<0;
+  let view=viewFor(x,y); if(!T.foot||t.name==='heelflick')view=view==='front'||view==='back'?'d'+view:view;
+  return{view,flip:t.flip,x,y};
+}
+// From him to the ball as they meet: [x, y], and how high it is
+function takeSpot(t){
+  const T=TAKES[t.name], V=takeView({...t,t:T.hit,flip:undefined}), s=V.flip?-1:1;
+  if(T.at)return[(Math.abs(V.x)>0.3?V.x:s*0.3)*T.at[0],T.at[1]+V.y*T.at[0]*0.35,T.at[2]];
+  const f=T.foot[V.view]; return t.name==='heelflick'?[s*f[0],4,f[1]]:[s*f[0]+t.e[0]*3,5-f[1]+t.e[1]*3,0];
+}
+function takePose(t){
+  const T=TAKES[t.name], a=t.name+'_'+takeView(t).view, n=RETRO.frameCount('small',a), last=T.pose??T.frames-T.hit, u=t.t<T.hit?0.4*t.t/T.hit:0.4+0.6*(t.t-T.hit)/last;
+  return u>1?null:[a,Math.min(n-0.01,u*(n-1)+0.5)];
+}
+const rolled=(k,t,drag=TOUCH.drag)=>k/drag*(1-Math.exp(-drag*t));
+// Drives the body. Returns true while it has taken over from normal running.
+function runTake(p,stick,dt){
+  const t=p.take; if(!t)return false;
+  const T=TAKES[t.name], Tb=T.frames-T.hit;
+  if(p.fall||p.act||(t.done?ball.owner!==p:ball.owner||p.first)){p.take=null;return false;}
+  t.t+=dt; let to;
+  if(!t.done&&t.t>=T.hit){
+    if(Math.hypot(ball.x-p.x,ball.y-p.y)>30||ball.z>34){p.take=null;return false;}       // it was knocked off its line
+    t.done=true; ball.owner=p; ball.passTo=null; sndTap(); if(!T.z&&t.name!=='heelflick')spawnDust(ball.x,ball.y+3,-t.e[0]*1.5,-t.e[1]*1.5,2);
+    if(stick&&Math.abs(angleTo(t.e,stick))<1){const e=nrm(...stick); t.turn+=angleTo(t.e,e); t.e=e;}
+    const inside=(x,y)=>[clamp(x,PX+PRAD,PX+PW-PRAD),clamp(y,PY+PRAD,PY+PH-PRAD)], carry=t.men&&clamp((t.men.x-ball.x)*t.e[0]+(t.men.y-ball.y)*t.e[1]+20,38,76), kick=t.kick=carry?carry/rolled(1,Tb,T.drag):T.kick*t.push, far=rolled(kick,Tb,T.drag), [ex,ey]=t.e, B=t.B1=[ball.x,ball.y,ball.z];
+    const E=[clamp(B[0]+ex*far,PX+BRAD+2,PX+PW-BRAD-2),clamp(B[1]+ey*far,PY+BRAD+2,PY+PH-BRAD-2)], beside=(Math.abs(ex)>0.3?Math.sign(ex):t.flip?-1:1)*lerp(8*Math.abs(ex),9,clamp(-ey*2,0,1));
+    t.P1=[p.x,p.y]; t.P2=inside(E[0]-beside,E[1]-ey*7-2); const out=1.75*t.push*Math.min(1.1,agility(p));
+    t.V2=[ex*out*Tb,ey*out*Tb]; t.V1=[ex*0.8*t.push*Tb,ey*0.8*t.push*Tb];
+    if(t.men){   // he goes round one side while it goes over the top
+      const o=t.men; t.round=-(Math.sign(angleTo(t.e,[o.x-p.x,o.y-p.y]))||1); o.feinted=true; o.feintT=MOVES.beatFrames; o.tackleCD=Math.max(o.tackleCD,MOVES.beatFrames); o.missT=Math.max(o.missT||0,46); o.vx=-t.e[0]*1.3; o.vy=-t.e[1]*1.3;   // he had stepped in to win it
+      o.reel={at:fxT,anim:'wrongfoot_'+(Math.abs(p.x-o.x)>Math.abs(p.y-o.y)?'side':p.y>o.y?'front':'back'),flip:p.x<o.x};
+    }
+    if((p.controlled||t.men&&p.team==='home')&&TOUCH.names[t.name]&&(t.name!=='takespin'||(p.team==='home'?away:home).some(o=>dst(o,p)<50)))showCallout(TOUCH.names[t.name],p.x,p.y-44,45);
+  }
+  if(t.t>=T.frames){p.dir=Math.abs(t.e[0])>0.12?Math.sign(t.e[0]):p.dir;p._stride=0.46;p.surge=10;endTake(p);return false;}
+  if(t.done){const s=(t.t-T.hit)/Tb; to=glide(t.P1,t.V1,t.P2,t.V2,s); if(t.round){const w=Math.sin(Math.PI*s)**2*13*t.round; to=[to[0]-t.e[1]*w,to[1]+t.e[0]*w];}}
+  else to=glide(t.P0,t.V0,t.P1,t.V1,t.t/T.hit);
+  const k=1/Math.max(dt,0.01), v=Math.hypot(to[0]-p.x,to[1]-p.y)*k, cap=Math.min(1,2.9/(v||1)); p.vx=(to[0]-p.x)*k*cap; p.vy=(to[1]-p.y)*k*cap;
+  p.want=Math.hypot(p.vx,p.vy); p.x+=p.vx*dt; p.y+=p.vy*dt; p.dir=takeView(t).flip?-1:1; return true;
+}
+function takeBall(b,p){
+  const t=p.take, T=TAKES[t.name], s=t.t-T.hit, d=rolled(t.kick,s,T.drag), x=b.x, B=t.B1; let z=B[2]+(T.up??0)*s-(T.fall??1)*s*s/2;
+  if(z<0&&T.fall){const v=Math.sqrt(Math.max(0,(T.up??0)**2+2*T.fall*B[2])), land=((T.up??0)+v)/T.fall, u=s-land, up=v*0.3; z=Math.max(0,up*u-T.fall*u*u/2); if(!t.landed){t.landed=true;b.squash=0.25;}}   // one small bounce, then it runs
+  b.x=clamp(B[0]+t.e[0]*d,PX+BRAD,PX+PW-BRAD); b.y=clamp(B[1]+t.e[1]*d,PY+BRAD,PY+PH-BRAD); b.z=Math.max(0,z); b.spin+=(b.x-x)*0.3;
+  b.vx=b.vy=b.vz=0; b.carrier=p; b.lastX=p.x; b.lastY=p.y; b.stride=0; p.moveOff=[b.x-p.x,b.y-p.y,fxT];
+}
+function endTake(p){if(p.take?.done)p.moveOff=[ball.x-p.x,ball.y-p.y,fxT];p.take=null;}
+
 // ── WIND-UPS ─────────────────────────────────────────────────────────────────
 // Every pass, throw and punt is a movement first; the ball leaves on its contact frame.
 let lastPass=null;
 function startAct(p,name,to=null,fire=null,t=0){
-  p.act={name,to,fire,t,done:!fire,kind:name}; p.move=null; p.first=null;
+  p.act={name,to,fire,t,done:!fire,kind:name}; p.move=null; endTake(p); p.first=null;
   p.act.turn=ACTS[name].turn??0;
   if(name==='outpass'&&to){   // hips stay on the way he was going, only the foot turns out
     const[hx,hy]=headingOf(p), ux=to.x-p.x, uy=to.y-p.y; p.act.turn=-clamp(Math.atan2(hx*uy-hy*ux,hx*ux+hy*uy),-0.6,0.6);
@@ -1476,6 +1603,7 @@ function passButton(p,inp,cs,dt){
     p.act.human=true; p.act.kind=name;
   };
   const a=p.act;
+  if(p.take&&ball.owner===p&&ball.z>6){if(inp.passPressed)p.first={what:'pass',at:fxT};return;}   // still dropping: he plays it when it is down
   // Pressed before the ball arrived: moved on first time
   if(p.first?.what==='pass'&&ball.owner===p&&!a&&cs.kickState==='idle'){p.first=null;cs.passT=0;strike('pass',2);return;}
   if(inp.passPressed&&ball.owner===p&&!a&&cs.kickState==='idle'){cs.passT=0;strike('pass',0);if(p.act)p.act.wait=true;return;}
@@ -1610,6 +1738,7 @@ function keeperMood(p,anim,frames){p.mood={anim,from:fxT,until:fxT+frames};}
 // After a goal the keepers finish what they were doing: the dive, the floor, the long look back at the net
 function keepersAfterGoal(dt){
   tickFalls(dt);
+  for(const p of [...home,...away])p.take=null;
   for(const p of [...home,...away])if(p.act?.shot){stepThrough(p,p.act,dt);if((p.act.t+=dt)>=(p.act.spec??ACTS[p.act.name]).frames)p.act=null;}
   for(const p of [home[0],away[0]]){
     if(p.dive)keeperUpdate(p,[],[],dt);
@@ -1988,7 +2117,7 @@ function steer(p,wx,wy,dt){
 // ── MOVES ON THE BALL ────────────────────────────────────────────────────────
 // Turns and feints come from how the stick is used, see MOVES in game.config.js.
 function startMove(p,name,dx,dy,wx,wy){
-  const flip=Math.abs(dx)>0.1?dx<0:p.dir<0, s=flip?-1:1, lx=-dy*s, ly=dx*s;       // l = towards the drawn kicking foot
+  endTake(p); const flip=Math.abs(dx)>0.1?dx<0:p.dir<0, s=flip?-1:1, lx=-dy*s, ly=dx*s;       // l = towards the drawn kicking foot
   const view=viewFor(dx,dy);
   if(name==='chop'){   // a cut to the side: never straight on, and never right round
     const h=Math.atan2(dy,dx), o=Math.atan2(dx*wy-dy*wx,dx*wx+dy*wy), a=h+(o<0?-1:1)*clamp(Math.abs(o),MOVES.chop.least,MOVES.chop.most); wx=Math.cos(a); wy=Math.sin(a);
@@ -2003,7 +2132,7 @@ function startMove(p,name,dx,dy,wx,wy){
 function readMove(p,wx,wy,foes,dt,ai){
   const want=Math.hypot(wx,wy), before=p._push||0; p._push=before+(want-before)*Math.min(1,0.25*dt);
   p.moveCD=Math.max(0,(p.moveCD||0)-dt);
-  if(ball.owner!==p||p.move||p.missT>0||p.kickCD>0||p.stamina<MOVES.stamina+6)return;
+  if(ball.owner!==p||p.move||p.take||p.missT>0||p.kickCD>0||p.stamina<MOVES.stamina+6)return;
   const sp=Math.hypot(p.vx,p.vy), [dx,dy]=sp>0.25?[p.vx/sp,p.vy/sp]:[p.dir,0];
   const off=want>0.5?Math.abs(Math.atan2(dx*wy-dy*wx,dx*wx+dy*wy)):0;
   const foe=foes.some(o=>{const d=dst(o,p);return o.role!=='gk'&&d<MOVES.foeRange&&(dx*(o.x-p.x)+dy*(o.y-p.y))/(d||1)>0.3;});
@@ -2371,11 +2500,12 @@ function aiUpdate(players,opps,dt){
     const speed=dd>MV.aiArrivalDist?Math.min(pace,dd*.19):0;
     let wx=ddx/(dd||1)*speed, wy=ddy/(dd||1)*speed; if(p.act?.air&&!p.act.done&&p.act.name!=='dummy')[wx,wy]=airDrift(p);
     if(!p.act||p.act.done)readMove(p,wx,wy,opps,dt,true);
-    if(!runMove(p,wx,wy,opps,dt))steer(p,wx,wy,dt);
+    if(!p.take&&p.role!=='gk')planTake(p,opps,null);
+    if(!runTake(p,null,dt)&&!runMove(p,wx,wy,opps,dt))steer(p,wx,wy,dt);
     const running=Math.hypot(p.vx,p.vy)>.17;
     p.state=p.kickCD>beforeKick?'kick':running?'run':'idle';
     if(p.act?.face)p.dir=p.act.face[0]<0?-1:1;
-    else if(p.move?.name==='chop'){}                 // the drawing turns him, not his facing
+    else if(p.take||p.move?.name==='chop'){}                 // the drawing turns him, not his facing
     else if(watching(p,p.vx*p.dir<-.8,dt)){}
     else if(Math.abs(p.vx)>Math.max(.24,Math.abs(p.vy)*.25))p.dir=Math.sign(p.vx);   // a slight drift does not turn him round
     else if(!running)p.dir=ball.x>p.x?1:-1;
@@ -2395,7 +2525,7 @@ function aiUpdate(players,opps,dt){
     
     const pickupR=PRAD+BRAD+PHYSICS.ball.pickupRadius+(ball.passTo===p?BALANCE.pass.receiveBonus:0);
     if(p.first&&(ball.owner||!receiving))p.first=null;
-    if(!p.act?.air&&!ball.owner&&p.kickCD<=0&&!ball.shielded&&dst(p,ball)<pickupR&&ball.z<reachZ(p))ball.owner=p;
+    if(!p.act?.air&&!p.take&&!beingTaken()&&!ball.owner&&p.kickCD<=0&&!ball.shielded&&dst(p,ball)<pickupR&&ball.z<reachZ(p))ball.owner=p;
   }
 }
 
@@ -2577,10 +2707,11 @@ const actPace=p=>!p.act?1:p.act.t<0?0.3:p.act.done?ACTS[p.act.name].after??1:ACT
 function updateControlled(p,inp,dt,cs=ctrl1){
   inp=skillButton(p,inp,cs,p.team==='home'?away:home);
   // Receiving assist: a pass on its way draws you onto it; hold the stick to shape your run
+  const stick=Math.hypot(inp.dx,inp.dy)>0.25?[inp.dx,inp.dy]:null;   // where he will take it
   if(ball.passTo===p&&!ball.owner){
-    const q=meetPoint(p,12), gx=q.x-p.x, gy=q.y-p.y, gap=Math.hypot(gx,gy);
-    const free=Math.hypot(inp.dx,inp.dy)<0.2, k=free?1:p.first?0.75:0.45, ux=gx/(gap||1)*Math.min(1,gap/14), uy=gy/(gap||1)*Math.min(1,gap/14);
-    inp={...inp,dx:lerp(inp.dx,ux,k),dy:lerp(inp.dy,uy,k),sprint:inp.sprint||free&&gap>60||!!p.first&&gap>8};
+    const q=meetPoint(p,12,stick), gx=q.x-p.x, gy=q.y-p.y, gap=Math.hypot(gx,gy);
+    const k=!stick?1:p.first?0.75:TOUCH.pull, ux=gx/(gap||1)*Math.min(1,gap/14), uy=gy/(gap||1)*Math.min(1,gap/14);
+    inp={...inp,dx:lerp(inp.dx,ux,k),dy:lerp(inp.dy,uy,k),sprint:inp.sprint||gap>(p.first?8:26)};
   }
   p.kickCD=Math.max(0,p.kickCD-dt);
   p.tackleCD=Math.max(0,p.tackleCD-dt);
@@ -2609,7 +2740,8 @@ function updateControlled(p,inp,dt,cs=ctrl1){
   let wx=moving?inp.dx*spd:0, wy=moving?inp.dy*spd:0; if(p.act?.air&&!p.act.done&&p.act.name!=='dummy')[wx,wy]=airDrift(p);
   const foes=p.team==='home'?away:home;
   if(cs.kickState==='idle'&&(!p.act||p.act.done)){if(!p.move||!p.move.skill)readMove(p,wx,wy,foes,dt,false);}else if(!p.move?.skill)p.move=null;
-  if(!runMove(p,wx,wy,foes,dt))steer(p,wx,wy,dt);
+  if(!p.take)planTake(p,foes,stick);
+  if(!runTake(p,stick,dt)&&!runMove(p,wx,wy,foes,dt))steer(p,wx,wy,dt);
   p.x=clamp(p.x,PX+PRAD,PX+PW-PRAD);
   p.y=clamp(p.y,PY+PRAD,PY+PH-PRAD);
 
@@ -2622,7 +2754,7 @@ function updateControlled(p,inp,dt,cs=ctrl1){
     cs.lastDir=nd;
   }
   if(p.act?.face)p.dir=p.act.face[0]<0?-1:1;
-  else if(p.move?.name==='chop'){}
+  else if(p.take||p.move?.name==='chop'){}
   else if(watching(p,inp.dx*p.dir<-0.15,dt)){}
   else if(Math.abs(p.vx)>Math.max(0.2,Math.abs(p.vy)*0.25))p.dir=Math.sign(p.vx);
   else if(Math.abs(inp.dx)>0.15)p.dir=Math.sign(inp.dx);
@@ -2660,14 +2792,15 @@ function updateControlled(p,inp,dt,cs=ctrl1){
   tickFirst(p,inp);
 
   // Pick up loose ball
-  if(!p.act?.air&&!ball.owner&&!ball.shielded&&p.kickCD<=0&&dst(p,ball)<PRAD+BRAD+PHYSICS.ball.pickupRadius+(ball.passTo===p?BALANCE.pass.receiveBonus:0)&&ball.z<reachZ(p))ball.owner=p;
+  if(!p.act?.air&&!p.take&&!beingTaken()&&!ball.owner&&!ball.shielded&&p.kickCD<=0&&dst(p,ball)<PRAD+BRAD+PHYSICS.ball.pickupRadius+(ball.passTo===p?BALANCE.pass.receiveBonus:0)&&ball.z<reachZ(p))ball.owner=p;
 
   // ── Kick state machine ──────────────────────────────────────────────────
   const CH=POWER.charge, TP=POWER.tap, TK=POWER.tackle;
   if(cs.kickState==='charging'&&ball.owner!==p){
     cs.kickState='idle';cs.kickCharge=0; // stolen while charging
   }
-  if(cs.kickState==='idle'&&inp.kickHeld&&ball.owner===p&&p.kickCD<=0&&(!p.act||p.act.done)){
+  const dropping=p.take&&ball.owner===p&&ball.z>6; if(dropping&&inp.kickHeld&&!cs.prevKickHeld)p.first={what:'shoot',at:fxT};
+  if(cs.kickState==='idle'&&inp.kickHeld&&!dropping&&ball.owner===p&&p.kickCD<=0&&(!p.act||p.act.done)){
     p.act=null;
     cs.kickState='charging'; cs.tapOver=false;
   }
@@ -2801,6 +2934,7 @@ function dribble(b,p,dt){
     b.x=clamp(b.x+ex*k,PX+BRAD,PX+PW-BRAD);b.y=clamp(b.y+ey*k,PY+BRAD,PY+PH-BRAD);}
     b.spin+=(b.x-ox)*0.25;b.z=0;b.vx=b.vy=b.vz=0;b.carrier=p;b.lastX=p.x;b.lastY=p.y;b.stride=0;return;
   }
+  if(p.take){takeBall(b,p);return;}
   if(p.move){moveBall(b,p);return;}
   const same=b.carrier===p;
   const dx=same?p.x-b.lastX:0, dy=same?p.y-b.lastY:0;
@@ -3922,7 +4056,21 @@ function drawMatchBall(){
   n[0]+=((o&&!chop?(ball.side??o.dir)*4:0)-n[0])*k; n[1]+=((o&&!chop?4:0)-n[1])*k; n[2]=fxT;
   ball.shot=[ball.x+n[0],ball.y+n[1],ball.z,reduceMotion.matches?0:ball.spin,ball.onFire,ball.kind==='curl'||ball.kind==='trivela',ball.owner?0:ball.squash]; RETRO.drawBall(cx,...ball.shot);
 }
-RETRO.loadArt().catch(e=>console.error('Sprites failed to load:',e)).then(()=>{pitchBg=RETRO.buildPitch();openInvite();requestAnimationFrame(loop);});
+const boot=document.getElementById('boot'), bootBar=boot.querySelector('b');
+function openGame(){
+  RETRO.loadArt(k=>{bootBar.style.width=4+96*k+'%';}).then(()=>{
+    pitchBg=RETRO.buildPitch();openInvite();requestAnimationFrame(loop); boot.style.opacity=0;setTimeout(()=>boot.remove(),260);
+    RETRO.loadStandIns().then(()=>{const mine=CAREER.squadLooks();if(mine.length&&!navigator.connection?.saveData)RETRO.warm(mine);});
+  }).catch(e=>{   // no signal: say so, and try again when asked
+    console.error('Sprites failed to load:',e); boot.querySelector('small').textContent='NO CONNECTION. TAP TO TRY AGAIN'; boot.onclick=()=>{boot.onclick=null;boot.querySelector('small').textContent='LACING UP THE BOOTS';openGame();};
+  });
+}
+openGame();
+if(import.meta.env.PROD&&'serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').then(async()=>{
+  navigator.storage?.persist?.(); if(navigator.serviceWorker.controller)return;
+  const c=await caches.open('naija5s'), keep=async(key,url)=>{const r=await fetch(url,{cache:'force-cache'});if(r.ok)await c.put(key,r);};   // the very first visit: put away what it has just loaded, so the next start is quick
+  await keep('page','./'); for(const e of performance.getEntriesByType('resource'))if(/\/sprites\/retro\/.+\?v=|\/assets\/index-.+\.js$/.test(e.name))await keep(e.name,e.name);
+}).catch(()=>{});
 </script>
 </body>
 </html>

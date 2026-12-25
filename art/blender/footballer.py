@@ -13,7 +13,7 @@ match head stays a little large so faces survive at 12 pixels per unit). Hip joi
 import bpy, bmesh, sys, os, math
 from mathutils import Matrix, Vector
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
-import keeper, offball, styles              # his dives, throw and punt; life without the ball; ways to run
+import keeper, offball, styles, touches              # his dives, throw and punt; life without the ball; ways to run
 
 argv = sys.argv[sys.argv.index('--') + 1:]
 def arg(n, d=None): return argv[argv.index(n) + 1] if n in argv else d
@@ -29,7 +29,7 @@ BUST = dict(ppu=35, cell=(88, 88), foot=120)                    # portraits: hea
 CFG = {'small': dict(ppu=12, cell=(104, 88), foot=66), 'hero': dict(ppu=28, cell=(200, 176), foot=142), 'card': BUST, 'coach': BUST}[SET]
 PPU, (CW, CH), FOOT = CFG['ppu'], CFG['cell'], CFG['foot']
 ELEV = math.radians(20)
-WIDE, NARROW = ('dive', 'divelow', 'getup', 'gkrise', 'gather', 'lunge', 'gkthrow', 'gkpunt', 'slide', 'flip', 'knees', 'scissors', 'trip', 'rise', 'buckle', 'wrongfoot', 'palm', 'smother', 'hurdle', 'blast', 'blastL', 'curl', 'curlL', 'trivela', 'trivelaL', 'placed', 'placedL', 'poke', 'pokeL', 'knuckle', 'knuckleL', 'dip', 'dipL', 'skim', 'skimL', 'stride', 'strideL', 'skip', 'skipL', 'loop', 'loopL', 'snap', 'snapL', 'kick', 'kickL', 'chop', 'chopL'), .6           # upright moves use a narrower cell; keep in step with pack_sprites.py
+WIDE, NARROW = ('dive', 'divelow', 'getup', 'gkrise', 'gather', 'lunge', 'gkthrow', 'gkpunt', 'slide', 'flip', 'knees', 'scissors', 'trip', 'rise', 'buckle', 'wrongfoot', 'palm', 'smother', 'hurdle', 'blast', 'blastL', 'curl', 'curlL', 'trivela', 'trivelaL', 'placed', 'placedL', 'poke', 'pokeL', 'knuckle', 'knuckleL', 'dip', 'dipL', 'skim', 'skimL', 'stride', 'strideL', 'skip', 'skipL', 'loop', 'loopL', 'snap', 'snapL', 'kick', 'kickL', 'chop', 'chopL', 'pluck', 'heelflick', 'takespin', 'takeout'), .6           # upright moves use a narrower cell; keep in step with pack_sprites.py
 # Builds: compact (about 1.68 m), standard (1.81 m), tall (1.95 m)
 LEG, TORSO, GIRTH = [(.88, .95, 1.07), (1, 1, 1), (1.12, 1.06, .98)][1 if CFG is BUST else BUILD]
 FINE = SET != 'small'
@@ -677,7 +677,7 @@ def shaped(name, left):
         out.append(dict(p, roll=p.get('roll', 0) * (.4 if left else 1), twist=chest - f, face=f + 26, tilt=r, tip=tip))
     return out
 A['placed'] = A['pass']
-A |= offball.moves(keys, gait, JOG, SPRINT)
+A |= offball.moves(keys, gait, JOG, SPRINT) | touches.moves(keys)
 A |= {k + 'L': shaped(k, True) for k in BODY} | {k: shaped(k, False) for k in BODY}
 A |= {k + 'L': far(A[k]) for k in ('chop', 'stepover', 'feint', 'pass')}
 VIEWS = {'side': -26, 'front': -78, 'back': 78, 'dfront': -54, 'dback': 34}      # d = diagonal
@@ -691,7 +691,7 @@ PLAN = {
  'card': {'front': 'idle'}, 'coach': {'front': 'idle'},
 }[SET]
 if SET == 'small':
-    for v in VIEWS: PLAN[v] += ' ' + offball.ALL_ROUND
+    for v in VIEWS: PLAN[v] += ' ' + offball.ALL_ROUND + ' ' + touches.ALL_ROUND + ('' if v in ('front', 'back') else ' ' + touches.THREE)
 if STYLE:
     STY = STYLES[0]; A |= styles.moves(STYLE, gait, stroll); PLAN = {v: 'run sprint burst dribble drive' + (' walk idle' if v in ('side', 'front', 'back') else '') for v in VIEWS}
 
