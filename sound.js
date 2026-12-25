@@ -65,8 +65,19 @@ function fadeTo(target, ms, then) {
   }, 20);
 }
 
+const MUSIC_KEY = 'naija5s-music';
+let _musicOn = true;
+try { _musicOn = localStorage.getItem(MUSIC_KEY) !== 'off'; } catch { /* private mode */ }
+export const musicOn = () => _musicOn;
+/** The player's own switch: menus and pause stay silent until it is turned on again. */
+export function toggleMusic() {
+  _musicOn = !_musicOn;
+  try { localStorage.setItem(MUSIC_KEY, _musicOn ? 'on' : 'off'); } catch { /* private mode */ }
+  if (_musicOn) startMusic(); else hushMusic();
+}
+
 function startMusic() {
-  if (!_musicWanted) return;
+  if (!_musicWanted || !_musicOn) return;
   if (!retroAudio.paused) { fadeTo(MUSIC_VOL, 500); return; }
   retroAudio.volume = 0;
   // Rejected until the page has had a user gesture; _onGesture retries.
@@ -92,9 +103,13 @@ export function playRetroMusic() {
 
 export function stopRetroMusic() {
   _musicWanted = false;
+  hushMusic();
+}
+
+function hushMusic() {
   if (retroAudio.paused) return;
   fadeTo(0, 400, () => {
-    if (_musicWanted) return;               // a menu asked for music again mid-fade
+    if (_musicWanted && _musicOn) return;               // a menu asked for music again mid-fade
     retroAudio.pause(); retroAudio.currentTime = 0;
   });
 }

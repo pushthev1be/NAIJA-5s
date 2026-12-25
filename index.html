@@ -31,7 +31,7 @@ import { HANDS } from './keeper-hands.js';
 import * as RETRO from './retro.js';
 import { drawGoal, tickNets, catchBall, releaseBall, rattle, resetNets, netShape, poseNets } from './net.js';
 import * as CAREER from './career.js';
-import { shotOf, isStar, SHOTS_OF } from './signatures.js';
+import { shotOf, isStar, SHOTS_OF, styleOf } from './signatures.js';
 import * as TAPE from './replay.js';
 import * as FRIEND from './friend.js';
 import { initDevPanel, logCpuMatch } from './dev-panel.js';
@@ -134,6 +134,16 @@ addEventListener('keyup',e=>{ K[inputCode(e)]=false; });
 initTouchControls(K,unlockAudio);
 
 let _prevTackleBtn=false, _prevSwBtn=false, _prevPassBtn=false, _prevPauseBtn=false, _prevQuitBtn=false;
+/** What the player last used: 'touch', 'pad' or 'keys'. The controls page shows that one. */
+let using=isTouchDevice&&matchMedia('(pointer:coarse)').matches?'touch':'keys';
+const restingOn=using;
+addEventListener('pointerdown',e=>{using=e.pointerType==='touch'?'touch':'keys';},true);
+addEventListener('keydown',e=>{if(e.isTrusted)using='keys';},true);
+function watchPads(){
+  let any=false;
+  for(const g of navigator.getGamepads?.()??[])if(g){any=true;if(g.buttons.some(b=>b.pressed)||g.axes.slice(0,4).some(a=>Math.abs(a)>.5))using='pad';}
+  if(!any&&using==='pad')using=restingOn;   // unplugged
+}
 function getGP(){ const gs=navigator.getGamepads?.()??[]; for(const g of gs)if(g)return g; return null; }
 
 function readInput(){
@@ -3316,6 +3326,7 @@ function drawCutscene(W,H){
   const c={kind,age,duration:cutscene.duration,title,sub,team:cutscene.team,variant:cutscene.variant,star:cutscene.player?look(cutscene.player):null};
   if(!sceneOn()){RETRO.drawStrip(cx,W,H,c);return;}
   const squad=t=>[...t].sort((p,q)=>(p.role==='gk')-(q.role==='gk')).slice(0,kind==='walkIn'?10:5).map(look);
+  if(kind==='walkIn'){if(!cutscene.men)castWalkOut();c.men=cutscene.men;c.names=[h,a];}
   c.home=squad(home);c.away=squad(away);
   c.star??=(cutscene.team==='away'?c.away:c.home)[0];
   c.colour=COL[cutscene.team??'home'].shirt;
@@ -3454,6 +3465,7 @@ function nextView(){
   viewIdx=(curView()+1)%VIEWS.length; setViewLabel(viewName());
   try{localStorage.setItem(VIEW_KEY,viewName());}catch{}
 }
+function setView(name){viewIdx=viewNo(name);setViewLabel(name);try{localStorage.setItem(VIEW_KEY,name);}catch{}}
 const baseScale=()=>Math.max(1,Math.round(SC*CANVAS.retroZoom));   // normal size, also used for the score bar and messages
 let skillZoom=0;
 let zoom=1,camRunX=0,camRunY=0;
@@ -3529,6 +3541,7 @@ let gameMode='vsAI';
 let p1TeamIdx=0, p2TeamIdx=1;
 let _mPL=false,_mPR=false,_mPU=false,_mPD=false,_mPC=false,_mPB=false;
 function getMenuInput(inp){
+  watchPads();
   const g=getGP(), hit=(...codes)=>codes.some(c=>presses.has(c));
   const lft=inp.dx<-0.4||!!K.ArrowLeft||!!g?.buttons[14]?.pressed;
   const rgt=inp.dx> 0.4||!!K.ArrowRight||!!g?.buttons[15]?.pressed;
@@ -3543,13 +3556,24 @@ function getMenuInput(inp){
   presses.clear();
   return r;
 }
+// Who is who in the walk out: the best man on each side, and the captain
+let walkArt=false;
+function castWalkOut(){
+  const cast=t=>{
+    const men=[...t].sort((p,q)=>(p.role==='gk')-(q.role==='gk')), rank=p=>(p.star?100:0)+(p.role==='gk'?-50:0)+p.at.spd+p.at.sho+p.at.tac, top=[...men].sort((p,q)=>rank(q)-rank(p))[0], cap=men.find(p=>p.role==='cm'||p.role==='cb')??men[0];
+    return [...new Set([cap,top,...men])].map(p=>({name:p.name,look:RETRO.playerLook(p,COL[p.team]),star:p===top,style:p.star?styleOf(p):null,captain:p===cap,gk:p.role==='gk'}));
+  };
+  const men={home:cast(home),away:cast(away)};
+  RETRO.prepareWalkOut(men.home.flatMap((m,i)=>[m.look,men.away[i]?.look??m.look]),[men.home,men.away].map(t=>t.find(m=>m.star).look));
+  walkArt=true; cutscene.men=men;
+}
 function startMatchFromMenu(){
   matchHomeDef=ALL_TEAMS[p1TeamIdx]; matchAwayDef=ALL_TEAMS[p2TeamIdx];
   p2Mode=gameMode==='pvp'||online();
   menuState='match'; telling=FRIEND.hosting();
   initMatch(matchHomeDef,matchAwayDef); telling=false;
   startCrowd(); startAmbience();
-  startCutscene('walkIn',null,null,RETRO.WALK_IN);
+  startCutscene('walkIn',null,null,RETRO.WALK_IN); castWalkOut();
   devStats={possession:[0,0],shots:[0,0],startTime:Date.now()};
 }
 // Career fixtures: the club is always the side the player controls.
@@ -3559,7 +3583,7 @@ function startCareerMatch(club,rival){
   p2Mode=false; menuState='match';
   initMatch(matchHomeDef,matchAwayDef);
   startCrowd(); startAmbience();
-  startCutscene('walkIn',null,null,RETRO.WALK_IN);
+  startCutscene('walkIn',null,null,RETRO.WALK_IN); castWalkOut();
   devStats={possession:[0,0],shots:[0,0],startTime:Date.now()};
 }
 // ── FRIEND MATCHES (friend.js) ────────────────────────────────────────────────
@@ -3700,10 +3724,10 @@ CAREER.init({
   friend:FRIEND, solo:playOnAlone, share:shareLink, giveUp:ONLINE.giveUp,
   play:startCareerMatch, tap:sndTap, sound:sndNiceShot, mood:sndMood,
   quick(h,a,two){p1TeamIdx=h;p2TeamIdx=a;gameMode=two?'pvp':'vsAI';startMatchFromMenu();},
-  view:nextView, replays:TAPE.toggle,
+  view:nextView, setView, music:SOUND.toggleMusic, film:paintClip, replays:TAPE.toggle,
   resume(){if(online()&&FRIEND.room.match){FRIEND.askResume();return;}paused=false;ctrl1.prevKickHeld=true;stopRetroMusic();},   // the confirm press must not start a shot
   quit(){if(online())FRIEND.leave();paused=false;if(gameMode==='league')handleMatchEnd(true);else{menuState='menu';CAREER.show('menu');resetDevStats();}},
-  info:()=>({home:matchHomeDef.name,away:matchAwayDef.name,score,career:gameMode==='league',online:online(),touch:isTouchDevice&&!gpName,view:viewName(),replays:TAPE.wanted(),
+  info:()=>({home:matchHomeDef.name,away:matchAwayDef.name,score,career:gameMode==='league',online:online(),touch:isTouchDevice&&!gpName,using,music:SOUND.musicOn(),view:viewName(),replays:TAPE.wanted(),
     install:isTouchDevice&&!canFullscreen()&&!onHomeScreen()}),
 });
 CAREER.show('title');
@@ -3919,10 +3943,13 @@ function paintMatch(dt,inp,physDt,slowFrac){
   updateCamera(dt);
   if(sceneOn()&&!cpuTestMode){
     const scale=Math.max(1,Math.round(SC*LH/CANVAS.sceneHeight)), [W,H]=beginArt(scale);
+    if(cutscene.kind==='walkIn'&&cutscene.men&&!cutscene.set){cutscene.held??=performance.now();if(RETRO.walkReady(cutscene.men)||performance.now()-cutscene.held>2500)cutscene.set=true;else cutscene.start=fxT;}
     drawCutscene(W,H);
     endArt(scale);
+    if(cutscene.kind==='walkIn'&&!cutscene.roared&&cutsceneAge()>=RETRO.ROAR){cutscene.roared=true;SOUND.crowdRoar(4200);crowdReact('crowd-cheer');}
     return;
   }
+  if(walkArt&&cutscene?.kind!=='walkIn'){walkArt=false;RETRO.dropWalkOut();}
   // Over the internet nobody sees where the other one is aiming
   const aim2=p2Mode&&!FRIEND.hosting(), guide1=shotGuide(home[ctrlIdx],inp,ctrl1), guide2=aim2?shotGuide(away[ctrlIdx2],FRIEND.watching()?inp:readInput2(),ctrl2):null;
   const ballInGoal=[-1,1].map(s=>(ball.x-(s<0?PX:PX+PW))*s>0), inNet=ballInGoal[0]||ballInGoal[1];
@@ -4049,6 +4076,54 @@ function runReplay(dt,skip){
     for(let y=0;y<h;y+=2){const x=R.closing?0:w-edge+Math.round((h-y)/2), n=R.closing?edge-Math.round(y/2):w-x; cx.fillStyle=info.colour; cx.fillRect(x,y,n,2); cx.fillStyle='#fffdf2'; cx.fillRect(R.closing?x+n:x-5,y,5,2);}
   }
   cx.setTransform(1,0,0,1,0,0);
+}
+// ── CLIPS ON THE CONTROLS PAGES ────────────────────────────────────────────────
+// Paints one moment of a recorded lesson (lessons.js) into a rectangle of the screen. `see`: height of the picture in pitch px, or the name
+// of a camera view, which is then shown as big as it is on this very screen.
+const filmC=document.createElement('canvas'), filmCx=filmC.getContext('2d'); let crowdIn=false, reel=null;   // reel: what is on filmC. Drawn afresh every other frame, which is as often as the clips were recorded
+function paintClip(M,cast,x,y,w,h,see,u){
+  const full=Math.min(cv.width/(RETRO.lean(PX+PW,PY+PH)-RETRO.lean(PX,PY+PH)+40),(cv.height-16*baseScale())/(PH+110)), base=baseScale(), all=see==='PITCH';
+  if(typeof see==='string'){
+    const V=VIEWS[viewNo(see)][1], k=all?full:!isTouchDevice?base*V:see==='FAR'?full*CANVAS.farPhone:Math.max(1,base*(see==='CLOSE'?1.2:V));
+    see=all?Math.max(PH+110,(RETRO.lean(PX+PW,PY+PH)-RETRO.lean(PX,PY+PH)+40)*h/w):cv.height/Math.max(k,full);
+  }
+  if(!crowdIn&&!home){crowdIn=true;RETRO.buildCrowd(COL.home,COL.away);}
+  const scale=h/see, W=Math.ceil(w/scale), H=Math.ceil(see), {past,y0,y1}=CANVAS.bounds, was=netShape(), x0=RETRO.lean(PX,M.look[1])-past, x1=RETRO.lean(PX+PW,M.look[1])+past;
+  const cxX=all||W>=x1-x0?MX:clamp(M.look[0],x0+W/2,x1-W/2), cxY=all||H>=y1-y0?MY-8:clamp(M.look[1]-14,y0+H/2,y1-H/2), left=Math.round(cxX-W/2), top=Math.round(cxY-H/2);
+  const me=M.men[M.me], again=reel&&reel.cast===cast&&reel.W===W&&reel.H===H&&!reel.old; if(again)reel.old=true; else{ reel={cast,W,H,left,top,old:false};
+  roomFor(filmC,W,H); const screen=cx; cx=filmCx; cx.setTransform(1,0,0,1,0,0); cx.globalAlpha=1; cx.imageSmoothingEnabled=false; cx.fillStyle=RETRO.INK; cx.fillRect(0,0,W,H);
+  poseNets(M.nets);
+  cx.save(); cx.translate(-left,-top); cx.drawImage(pitchBg,RETRO.WORLD.x0,RETRO.WORLD.y0);
+  RETRO.drawCrowd(cx,fxT,()=>0.35,null,{x0:left,y0:top,x1:left+W,y1:top+H}); RETRO.drawBoards(cx,fxT,null);
+  const looks=cast.map(([team,name,role])=>RETRO.playerLook({name,role,team},COL[team==='h'?'home':'away'])), [bx,by]=M.ball;
+  const paintBall=()=>{
+    M.trail.forEach(([tx,ty],i)=>{const s=M.fire?Math.max(2,8-i):i<4?3:2; cx.fillStyle=M.fire?['#fff3b0','#ffd23e','#ff9a2e','#ff5a1e'][Math.min(3,i>>1)]:`rgba(255,255,230,${0.4-i*0.045})`; cx.fillRect(Math.round(tx-s/2),Math.round(ty-3-s/2),s,s);});
+    RETRO.drawBall(cx,...M.ball);
+  };
+  const side=bx<RETRO.lean(PX,by)?-1:bx>RETRO.lean(PX+PW,by)?1:0; let drawn=side!==0;
+  for(const s of [-1,1])drawGoal(cx,s,false,s===side?paintBall:null);
+  const keeper=/^(hold|gk|dive|palm|gather|smother|lunge)/.test(M.men[M.own]?.[0]??'')?M.men[M.own]:null;
+  for(const m of [...M.men].sort((a,b)=>a[3]-b[3])){
+    if(!drawn&&!keeper&&by+3<m[3]){paintBall();drawn=true;}
+    RETRO.shadow(cx,m[2],m[3],shadowOf(m[0])); if(m===me)RETRO.ring(cx,m[2],m[3]-1,10,'#fde047');
+    RETRO.sprite(cx,'small',looks[M.men.indexOf(m)],...m);
+    if(m===keeper){paintBall();drawn=true;}
+  }
+  if(!drawn)paintBall();
+  if(me)RETRO.star(cx,me[2],me[3]-42,'#fde047');
+  if(M.guide)for(let i=1;i<M.guide.length;i+=2){cx.fillStyle='#162b28';cx.fillRect(M.guide[i]-3,M.guide[i+1]-3,6,6);cx.fillStyle=['#ffef98','#ffc05a','#88eeff'][M.guide[0]];cx.fillRect(M.guide[i]-1,M.guide[i+1]-1,3,3);}
+  cx.restore(); poseNets(was); cx=screen; }
+  cx.save(); cx.beginPath(); cx.rect(x,y,w,h); cx.clip();
+  const k=Math.max(1,Math.ceil(scale)); let from=filmC;
+  if(k!==scale&&scale>1){roomFor(midC,W*k,H*k);midCx.imageSmoothingEnabled=false;midCx.drawImage(filmC,0,0,W,H,0,0,W*k,H*k);from=midC;}   // crisp first, then fit
+  cx.imageSmoothingEnabled=from===midC||scale<1; const n=from===midC?k:1; cx.drawImage(from,0,0,W*n,H*n,x,y,W*scale,H*scale); cx.imageSmoothingEnabled=false;
+  // Words and the power bar keep their size however far away the picture is
+  const put=(px,py)=>[(px-reel.left)*scale/u,(py-reel.top)*scale/u];
+  cx.translate(x,y); cx.scale(u,u);
+  M.calls.slice(-1).forEach(([s,px,py,t],i)=>{const[a,b]=put(px,py-34), r=s.length*4+4; RETRO.text(cx,s,clamp(a,r,w/u-r),Math.max(4,b-8-t*0.12-i*11),'#fde047');});
+  if(M.bar>=0&&me){const[a,b]=put(me[2],me[3]), at=BALANCE.fireballRating; drawChargeBar({x:clamp(a,28,w/u-28),y:Math.max(62,b),fireball:M.star,at:{sho:at+1}},{kickCharge:M.bar});}
+  if(M.cover>0&&!reduceMotion.matches){cx.globalAlpha=Math.min(1,M.cover);cx.fillStyle=RETRO.INK;cx.fillRect(0,0,w/u+1,h/u+1);}
+  cx.restore();
 }
 function drawMatchBall(){
   // Nudge a dribbled ball clear of the bigger boots

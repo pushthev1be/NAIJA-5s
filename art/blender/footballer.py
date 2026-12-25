@@ -1,6 +1,6 @@
 """Naija 5s footballer: one rig, every pose, rendered headless as raw ID + shade passes.
 
-  blender -b --factory-startup -P art/blender/footballer.py -- --set small|hero|card|coach --hair 0-13 [--build 0-2] [--only run]
+  blender -b --factory-startup -P art/blender/footballer.py -- --set small|hero|entry|kid|face|card|coach --hair 0-13 [--build 0-2] [--only run]
                                                                             [--style dart]   # one player's own way of running, see styles.py
 
 Each surface is a "part" (skin, shirt, shorts...) with its own flat ID colour. pack_sprites.py turns
@@ -13,7 +13,7 @@ match head stays a little large so faces survive at 12 pixels per unit). Hip joi
 import bpy, bmesh, sys, os, math
 from mathutils import Matrix, Vector
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
-import keeper, offball, styles, touches              # his dives, throw and punt; life without the ball; ways to run
+import entrance, keeper, offball, styles, touches              # his dives, throw and punt; life without the ball; ways to run
 
 argv = sys.argv[sys.argv.index('--') + 1:]
 def arg(n, d=None): return argv[argv.index(n) + 1] if n in argv else d
@@ -26,14 +26,15 @@ os.makedirs(OUT, exist_ok=True)
 
 SS = 4 if SET == 'small' else 3          # supersample per sprite pixel
 BUST = dict(ppu=35, cell=(88, 88), foot=120)                    # portraits: head and shoulders only
-CFG = {'small': dict(ppu=12, cell=(104, 88), foot=66), 'hero': dict(ppu=28, cell=(200, 176), foot=142), 'card': BUST, 'coach': BUST}[SET]
+CFG = {'small': dict(ppu=12, cell=(104, 88), foot=66), 'hero': dict(ppu=28, cell=(200, 176), foot=142), 'card': BUST, 'coach': BUST,
+       'entry': dict(ppu=28, cell=(200, 176), foot=142), 'kid': dict(ppu=28, cell=(112, 112), foot=100), 'face': dict(ppu=250, cell=(288, 232), foot=806)}[SET]      # face fills the screen
 PPU, (CW, CH), FOOT = CFG['ppu'], CFG['cell'], CFG['foot']
-ELEV = math.radians(20)
+ELEV = math.radians(20 if SET != 'face' else -5)          # his face from just below: he looks down at us
 WIDE, NARROW = ('dive', 'divelow', 'getup', 'gkrise', 'gather', 'lunge', 'gkthrow', 'gkpunt', 'slide', 'flip', 'knees', 'scissors', 'trip', 'rise', 'buckle', 'wrongfoot', 'palm', 'smother', 'hurdle', 'blast', 'blastL', 'curl', 'curlL', 'trivela', 'trivelaL', 'placed', 'placedL', 'poke', 'pokeL', 'knuckle', 'knuckleL', 'dip', 'dipL', 'skim', 'skimL', 'stride', 'strideL', 'skip', 'skipL', 'loop', 'loopL', 'snap', 'snapL', 'kick', 'kickL', 'chop', 'chopL', 'pluck', 'heelflick', 'takespin', 'takeout'), .6           # upright moves use a narrower cell; keep in step with pack_sprites.py
 # Builds: compact (about 1.68 m), standard (1.81 m), tall (1.95 m)
-LEG, TORSO, GIRTH = [(.88, .95, 1.07), (1, 1, 1), (1.12, 1.06, .98)][1 if CFG is BUST else BUILD]
+LEG, TORSO, GIRTH = [(.88, .95, 1.07), (1, 1, 1), (1.12, 1.06, .98), (.60, .70, .80)][3 if SET == 'kid' else 1 if CFG is BUST or SET == 'face' else BUILD]
 FINE = SET != 'small'
-HEAD, LIMB = (.75, 1.0) if FINE else (.84, 1.16)                # small sprites need limbs at least 2 px wide
+HEAD, LIMB = (.72, .84) if SET == 'kid' else (.75, 1.0) if FINE else (.84, 1.16)                # small sprites need limbs at least 2 px wide
 
 PARTS = ['skin', 'hair', 'shirt', 'trim', 'shorts', 'sock', 'boot', 'hand', 'eye', 'number',
          'legskin', 'armskin', 'propdark', 'proplight', 'beard', 'band']
@@ -64,7 +65,7 @@ def add(bm, part, joint, only=None):
     objs.append((o, joint, only))
 def ball(part, joint, at, r, only=None):
     r = r if isinstance(r, tuple) else (r,) * 3
-    bm = bmesh.new(); bmesh.ops.create_uvsphere(bm, u_segments=20, v_segments=12, radius=1)
+    bm = bmesh.new(); bmesh.ops.create_uvsphere(bm, u_segments=20 if SET != 'face' else 56, v_segments=12 if SET != 'face' else 36, radius=1)
     bmesh.ops.transform(bm, matrix=Matrix.Translation(at) @ Matrix.Diagonal((*r, 1)), verts=bm.verts)
     add(bm, part, joint, only)
 def limb(part, joint, z0, z1, r0, r1, at=(0, 0), only=None):
@@ -78,7 +79,7 @@ def box(part, joint, at, size, only=None, bev=.05):
     if bev: bmesh.ops.bevel(bm, geom=bm.edges[:], offset=bev, segments=2, affect='EDGES', profile=.6)
     add(bm, part, joint, only)
 
-def loft(part, joint, rings, only=None, seg=24):
+def loft(part, joint, rings, only=None, seg=24 if SET != 'face' else 56):
     """Smooth skin over ellipse rings (z, centre x, centre y, radius x, radius y), listed in either direction."""
     rings = sorted(rings); bm = bmesh.new(); loops = []
     for z, cx, cy, rx, ry in rings:
@@ -123,13 +124,39 @@ loft('skin', 'neck', [(-.14, -.012, 0, .100, .105), (-.04, -.008, 0, .076, .080)
 ball('skin', 'head', (0, 0, .40), (.285, .262, .30)); ball('skin', 'head', (.055, 0, .245), (.20, .185, .165))   # skull, jaw
 ball('skin', 'head', (.285, 0, .33), (.055, .058, .05))
 for y in (-.262, .262): ball('skin', 'head', (-.01, y, .345), (.055, .035, .075))
-for y in (-.112, .112):                  # eye whites use propdark: the hero set has no props and retro.js paints it white
+for y in () if SET == 'face' else (-.112, .112):     # eye whites use propdark: the hero set has no props and retro.js paints it white
     if FINE: ball('propdark', 'head', (.225, y, .405), (.052, .058, .055)); ball('hair', 'head', (.240, y, .495), (.035, .066, .018))
     ball('eye', 'head', (.258, y * .93, .405), (.034, .034, .046) if FINE else (.042, .04, .06))
-if FINE: ball('eye', 'head', (.250, 0, .205), (.022, .066, .016))
+if FINE and SET != 'face': ball('eye', 'head', (.250, 0, .205), (.022, .066, .016))
+def egg(part, joint, at, r, turn=(0, 0, 0)):          # an ellipsoid at any angle
+    bm = bmesh.new(); bmesh.ops.create_uvsphere(bm, u_segments=32, v_segments=20, radius=1)
+    m = Matrix.Translation(at)
+    for d, ax in zip(turn, 'XYZ'): m = m @ Matrix.Rotation(math.radians(d), 4, ax)
+    bmesh.ops.transform(bm, matrix=m @ Matrix.Diagonal((*r, 1)), verts=bm.verts); add(bm, part, joint)
+EYES = {'R': (.212, -.104, .400), 'L': (.212, .104, .400)}; EYE = .070
+if SET == 'face':                        # a face that has to hold the whole screen. lips = hand, iris = proplight, creases = legskin, glint = number (faceLook in retro.js)
+    for s, y in (('R', -1), ('L', 1)):
+        at = EYES[s]
+        ball('propdark', 'eye' + s, (0, 0, 0), EYE); egg('proplight', 'eye' + s, (EYE * .60, 0, 0), (EYE * .46, EYE * .50, EYE * .50)); egg('eye', 'eye' + s, (EYE * .84, 0, 0), (EYE * .26, EYE * .27, EYE * .27)); egg('number', 'eye' + s, (EYE * .97, -.018, .020), (.009, .010, .010))
+        for part, joint, lo, k in (('skin', 'lid' + s, 0, 1.20), ('eye', 'lid' + s, -.10, 1.13), ('skin', 'low' + s, 0, 1.16)):         # lids are half shells that turn on the eye; a dark edge for the lashes
+            bm = bmesh.new(); bmesh.ops.create_uvsphere(bm, u_segments=40, v_segments=28, radius=EYE * k)
+            bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.co.z < lo * EYE - 1e-5], context='VERTS')
+            if joint[:3] == 'low': bmesh.ops.transform(bm, matrix=Matrix.Diagonal((1, 1, -1, 1)), verts=bm.verts); bmesh.ops.reverse_faces(bm, faces=bm.faces)
+            bmesh.ops.transform(bm, matrix=Matrix.Diagonal((HEAD,) * 3 + (1,)), verts=bm.verts); add(bm, part, joint)
+        egg('skin', 'head', (.205, y * .108, .505), (.058, .100, .030), (y * 9, 0, y * 14)); egg('hair', 'head', (.244, y * .112, .506), (.030, .086, .016), (y * 13, 0, y * 20))          # brow, lower towards the nose
+        egg('skin', 'head', (.150, y * .150, .290), (.080, .076, .060), (0, 20, y * 24))                                      # cheekbone
+        egg('skin', 'head', (.262, y * .040, .292), (.036, .027, .025)); egg('legskin', 'head', (.284, y * .030, .277), (.018, .013, .009))      # nostril
+        egg('legskin', 'head', (-.008, y * .292, .352), (.026, .010, .044)); egg('skin', 'head', (-.034, y * .284, .350), (.022, .022, .082), (0, -10, 0))
+        egg('skin', 'neck', (.040, y * .062, -.02), (.026, .026, .16), (y * 16, 16, 0))                                       # the cords of his neck
+        egg('shirt', 'spine', (-.03, y * .17, .70), (.13, .17, .075), (-y * 24, 0, 0))
+    egg('skin', 'head', (.262, 0, .375), (.036, .026, .090), (0, 14, 0)); egg('skin', 'head', (.298, 0, .306), (.036, .034, .032))      # bridge and tip
+    egg('hand', 'head', (.252, 0, .222), (.034, .072, .017), (0, 10, 0)); egg('hand', 'head', (.248, 0, .194), (.036, .062, .021), (0, -14, 0)); egg('legskin', 'head', (.274, 0, .209), (.014, .060, .0045))
+    egg('skin', 'head', (.215, 0, .120), (.060, .080, .050))                                                                  # chin
 ROOT, HANG_A = (-.06, 0, .60), .55        # where hanging hair turns on the head, and how far down it bends again
 JAW = lambda: ball('beard', 'head', (.062, 0, .185), (.205, .190, .125))     # painted as skin on clean-shaven players
-def cap_hair(z=.475, r=(.285, .272, .255), x=-.035): ball('hair', 'head', (x, 0, z), r)
+def cap_hair(z=.475, r=(.285, .272, .255), x=-.035):
+    if SET == 'face': x -= .032; z += .012             # a hairline, not a helmet
+    ball('hair', 'head', (x, 0, z), r)
 def band(z=.485): loft('band', 'head', [(z, -.015, 0, .298, .284), (z + .07, -.02, 0, .290, .276)])
 def hang(x, y, r, top, length, tip=None):
     """One lock from the back of the head, in two pieces that swing (see swing). top and length in head units, down from ROOT."""
@@ -150,7 +177,24 @@ def tie():                                # suit: white shirt in a V, tie, lapel
 def tracksuit():                          # zip-up top with shoulder stripes; the C badge is stamped on by career.js
     box('trim', 'spine', (.232, 0, .34), (.05, .034, .66), bev=0)
     for y in (-1, 1): box('trim', 'spine', (.02, y * .27, .665), (.30, .035, .035), bev=0)
-if COACH < 0: JAW()
+def melt():
+    """Everything skin on the head becomes one smooth surface; the jaw and upper lip are cut out of it to carry a beard."""
+    bits = [q for q in objs if q[1] == 'head' and q[0].data.materials[0].name == 'skin']; bm = bmesh.new()
+    for q in bits: bm.from_mesh(q[0].data); objs.remove(q); bpy.data.objects.remove(q[0])
+    me = bpy.data.meshes.new('face'); bm.to_mesh(me); bm.free(); o = bpy.data.objects.new('face', me); scene.collection.objects.link(o)
+    m = o.modifiers.new('r', 'REMESH'); m.mode = 'VOXEL'; m.voxel_size = .0075
+    m = o.modifiers.new('s', 'SMOOTH'); m.factor = .5; m.iterations = 14
+    src = bpy.data.meshes.new_from_object(o.evaluated_get(bpy.context.evaluated_depsgraph_get())); bpy.data.objects.remove(o)
+    def bearded(c):
+        x, y, z = (v / HEAD for v in c); mouth = (y / .092) ** 2 + ((z - .207) / .036) ** 2 < 1
+        return x > -.02 and not mouth and (z < .205 + max(0, .16 - x) * .85 or x > .2 and abs(y) < .105 and z < .262)
+    for part in ('skin', 'beard'):
+        bm = bmesh.new(); bm.from_mesh(src); bmesh.ops.delete(bm, geom=[f for f in bm.faces if bearded(f.calc_center_median()) != (part == 'beard')], context='FACES')
+        me = bpy.data.meshes.new(part); bm.to_mesh(me); bm.free(); me.materials.clear(); me.materials.append(MATS[part])
+        for f in me.polygons: f.use_smooth = True
+        o = bpy.data.objects.new(part, me); scene.collection.objects.link(o); objs.append((o, 'head', None))
+if SET == 'face': melt()
+elif COACH < 0: JAW()
 if COACH in (0, 3, 5, 6): tracksuit()
 if COACH < 0 and HAIR == 0: cap_hair()                                         # low fade
 elif HAIR == 1 and COACH < 0: ball('hair', 'head', (-.075, 0, .54), (.335, .365, .315))   # afro
@@ -190,8 +234,13 @@ elif HAIR == 11 and COACH < 0:                                                 #
         for a in range(n): ball('band', 'head', (-.01 + r * math.cos(a / n * math.tau), r * math.sin(a / n * math.tau), z), (.088, .088, .080))
 elif HAIR == 12 and COACH < 0:                                                 # cropped, and a protective mask since that broken nose
     cap_hair(.485, (.278, .266, .235))
-    for y in (-.13, .13): loft('propdark', 'head', [(.285, .150, y, .125, .095), (.36, .165, y, .135, .115)])
-    loft('propdark', 'head', [(.455, .06, 0, .245, .235), (.53, .05, 0, .242, .232)])
+    MASK = 'boot' if SET == 'face' else 'propdark'
+    if SET == 'face':                                                          # one clear piece: brow, cheeks and the bridge of the nose, open at the eyes
+        loft(MASK, 'head', [(.468, .035, 0, .292, .262), (.545, .02, 0, .288, .262)]); egg(MASK, 'head', (.292, 0, .410), (.040, .036, .085))
+        for y in (-1, 1): loft(MASK, 'head', [(.275, .130, y * .125, .150, .118), (.355, .140, y * .125, .172, .140)]); loft(MASK, 'head', [(.30, -.02, y * .20, .16, .066), (.50, -.02, y * .20, .16, .066)])
+    else:
+        for y in (-.13, .13): loft(MASK, 'head', [(.285, .150, y, .125, .095), (.36, .165, y, .135, .115)])
+        loft(MASK, 'head', [(.455, .06, 0, .245, .235), (.53, .05, 0, .242, .232)])
 elif HAIR == 13 and COACH < 0:                                                 # swept back, short at the sides
     cap_hair(.455, (.275, .266, .220))
     for a in range(6): ball('hair', 'head', (.17 - a * .085, .03, .655 + .035 * math.sin(a * .7)), (.125, .175, .085))
@@ -230,15 +279,17 @@ def joints(p, yaw):
     J['head'] = J['neck'] @ Rz(-g('twist') * .7 + g('hturn')) @ Rx(g('hside')) @ Ry(g('head')) @ T(.012, 0, .015)
     for s, y in (('R', -1), ('L', 1)):
         J['hip' + s] = J['pelvis'] @ T(0, .102 * GIRTH * y, -.04) @ Rx(y * g('spread' + s, g('spread', 3))) @ Ry(-g('hip' + s)) @ Rz(y * g('open' + s))      # open = toes turned out, for side-foot passes
+        if SET == 'face':
+            e = J['head'] @ T(*(v * HEAD for v in EYES[s])); J['eye' + s] = e @ Rz(-14) @ Ry(-g('head') * .5) @ Matrix.Scale(HEAD, 4); J['lid' + s] = e @ Rx(y * 7) @ Ry(-46 + 100 * g('lid')); J['low' + s] = e @ Ry(30 - 8 * g('lid'))
         J['knee' + s] = J['hip' + s] @ T(0, 0, -THIGH) @ Ry(g('knee' + s))
         # Ankle: flat to the turf when the leg allows it, toes hanging when the knee is folded.
         flat = clamp(-(g('pitch') - g('hip' + s) + g('knee' + s)), -18, 32); f = clamp((g('knee' + s) - 45) / 30, 0, 1)
         J['ank' + s] = J['knee' + s] @ T(0, 0, -SHANK) @ Ry(g('ank' + s, flat * (1 - f) + 28 * f))
         J['sho' + s] = J['spine'] @ T(0, .270 * GIRTH * y, .585 * TORSO) @ Rx(y * g('out' + s, 8)) @ Ry(-g('arm' + s))
-        J['elb' + s] = J['sho' + s] @ T(0, 0, -UPARM) @ Ry(-g('elb' + s, 15))
+        J['elb' + s] = J['sho' + s] @ T(0, 0, -UPARM) @ Rz(-y * g('in' + s)) @ Ry(-g('elb' + s, 15))
     return J
 # How hard the air pushes hanging hair back in each gait, and how long a frame lasts. Everything else only gets thrown about by his head.
-AIR = dict(walk=(1, .055), run=(9, .036), runcall=(9, .036), dribble=(8, .036), close=(6, .032), sprint=(20, .032), runpoint=(20, .032), drive=(17, .032), burst=(15, .030), gkrush=(14, .032), backpedal=(-3, .036), idle=(0, .09), scan=(0, .05), hurdle=(12, .03), brake=(-6, .03))
+AIR = dict(walk=(1, .055), run=(9, .036), runcall=(9, .036), dribble=(8, .036), close=(6, .032), sprint=(20, .032), runpoint=(20, .032), drive=(17, .032), burst=(15, .030), gkrush=(14, .032), backpedal=(-3, .036), idle=(0, .09), stare=(0, .12), scan=(0, .05), hurdle=(12, .03), brake=(-6, .03))
 LOOPS = 'walk run runcall dribble close sprint runpoint drive burst gkrush backpedal sidestep idle cheer sad ready clap jockey gkshuffle beckon scan spur'.split()
 def swing(poses, yaw, name):
     """Hanging hair as two weights on a string: pulled down, blown back, dragged behind the head, kept off his neck and back."""
@@ -246,7 +297,8 @@ def swing(poses, yaw, name):
     for p in poses:
         J = joints(p, yaw); low = min((c @ np.array(J[j]).T)[:, 2].min() for c, _, _, _, j, o in SOLID if j in ('ankR', 'ankL', 'kneeR', 'kneeL', 'spine', 'elbR', 'elbL')); H.append((T(0, 0, p.get('air', 0) - low) @ J['head'], T(0, 0, p.get('air', 0) - low) @ J['spine']))
     a = H[0][0] @ (root - Vector((.04, 0, LA))); b = a - Vector((0, 0, LB)); va, vb = Vector(), Vector(); out = [None] * n; sub = 10; h = dt / sub
-    loop = name in LOOPS; seq = [0] * 12 + list(range(n)) * (4 if loop else 1); prev = seq[0]
+    if SET == 'face': out = [(h[0].inverted_safe() @ (q := h[0] @ root - Vector((.05, 0, LA))), h[0].inverted_safe() @ (q - Vector((.02, 0, LB)))) for h in H]          # held still: it just hangs
+    loop = name in LOOPS and SET != 'face'; seq = [] if SET == 'face' else [0] * 12 + list(range(n)) * (4 if loop else 1); prev = 0
     for step, i in enumerate(seq):
         A, B = H[prev], H[i]
         for k in range(1, sub + 1):
@@ -677,7 +729,7 @@ def shaped(name, left):
         out.append(dict(p, roll=p.get('roll', 0) * (.4 if left else 1), twist=chest - f, face=f + 26, tilt=r, tip=tip))
     return out
 A['placed'] = A['pass']
-A |= offball.moves(keys, gait, JOG, SPRINT) | touches.moves(keys)
+A |= offball.moves(keys, gait, JOG, SPRINT) | touches.moves(keys) | entrance.moves(keys, stroll)
 A |= {k + 'L': shaped(k, True) for k in BODY} | {k: shaped(k, False) for k in BODY}
 A |= {k + 'L': far(A[k]) for k in ('chop', 'stepover', 'feint', 'pass')}
 VIEWS = {'side': -26, 'front': -78, 'back': 78, 'dfront': -54, 'dback': 34}      # d = diagonal
@@ -688,7 +740,8 @@ LYING = ' '.join(keeper.SIDEWAYS)
 PLAN = {
  'small': {'dfront': MOVES + TOUCH, 'dback': MOVES + TOUCH, 'side': MOVES + TOUCH + ' placed placedL knuckle knuckleL dip dipL skim skimL stride strideL skip skipL loop loopL snap snapL kickL curl curlL blast blastL trivela trivelaL poke pokeL passL trip rise buckle wrongfoot gkrush volley scissors dink gkcatch gkscoop gkroll gkthrow gkpunt gkshuffle idle jockey kick slide cheer knees flip sad ready hold clap point photo drum ' + offball.SIDE_FRONT, 'front': MOVES + ' wrongfoot gkrush idle ' + LYING + ' cheer sad ready clap photo drum ' + offball.SIDE_FRONT, 'back': MOVES + ' wrongfoot gkrush idle ' + LYING + ' photo beckon scan'},
  'hero': {'side': 'idle walk run sprint burst kick slide dive cheer knees flip sad', 'front': 'idle walk cheer sad clap', 'back': 'idle walk'},
- 'card': {'front': 'idle'}, 'coach': {'front': 'idle'},
+ 'card': {'front': 'idle'}, 'coach': {'front': 'idle'}, 'entry': {'front': entrance.FRONT, 'side': entrance.SIDE, 'back': entrance.BACK},
+ 'kid': {'side': 'kidwalk', 'front': 'kidstand kidwalk', 'back': 'kidwalk'}, 'face': {'dfront': 'stare'},
 }[SET]
 if SET == 'small':
     for v in VIEWS: PLAN[v] += ' ' + offball.ALL_ROUND + ' ' + touches.ALL_ROUND + ('' if v in ('front', 'back') else ' ' + touches.THREE)
@@ -734,7 +787,7 @@ for view, names in PLAN.items():
     TURN = TURNS[view]
     for name in names.split():
         if ONLY and name not in ONLY.split(','): continue
-        cw = CW if name in WIDE or SET in ('card', 'coach') else int(CW * NARROW / 2) * 2
+        cw = CW if name in WIDE or SET in ('card', 'coach', 'kid', 'face') else int(CW * NARROW / 2) * 2
         poses = A[name][:1] if SET in ('card', 'coach') else A[name]; n = len(poses)
         lying = name in keeper.SIDEWAYS
         if lying and view == 'back': poses = keeper.mirror(poses)

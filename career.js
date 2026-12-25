@@ -7,6 +7,7 @@
 import { STYLES, SHOTS_OF, styleOf, shotOf, isStar } from './signatures.js';
 import { ALL_TEAMS, BALANCE } from './game.config.js';
 import * as RETRO from './retro.js';
+import { LESSONS, say, clip, moment as frameOf, buttons } from './lessons.js';
 
 export const ECON = {
   startCowries: 10, startFans: 40, cap: 100, capStep: 10, capCost: 20, squadMax: 16,
@@ -310,7 +311,7 @@ const advance = () => S.queue.length ? go('queue', null, true) : S.over ? go('se
 const nextInQueue = () => { S.queue.shift(); save(); advance(); };
 
 // ── PIXEL UI KIT ──────────────────────────────────────────────────────────────
-const W = 400, H = 240, cvs = document.createElement('canvas'), g = cvs.getContext('2d'); cvs.width = W; cvs.height = H;
+const W = 400, H = 240, cvs = document.createElement('canvas'); let g = cvs.getContext('2d'); cvs.width = W; cvs.height = H;
 const C = { bg: '#0a7a45', deep: '#075a33', edge: '#04321d', gold: '#e8b62c', white: '#fffdf2', dim: '#9fd3b5', grey: '#4d5459', red: '#ff5b4d', green: '#5bea6b' };
 const POS = { GK: '#f2c84b', DEF: '#62b8f2', MID: '#f29a4b', FWD: '#ee5a50' };
 // 5x7 letters, one byte per column, from space to Z. Small enough for long names on a card.
@@ -355,6 +356,9 @@ export const show = (p, a) => go(p, a, true);
 export const open = () => page === 'title' || page === 'pause';
 const pageName = () => page;
 export { pageName as page };
+const GIFTS = { 'b837818db9230e97d713a927f0a2607fdbf794ca5523c1f13b700f40475801ab': 100 };   // only the scrambled form of a code is kept here, so reading this file does not give it away
+const giftHash = async code => { const B = new TextEncoder(), key = await crypto.subtle.importKey('raw', B.encode(code), 'PBKDF2', false, ['deriveBits']);
+  return [...new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: B.encode('naija5s-gift'), iterations: 300000 }, key, 256))].map(b => b.toString(16).padStart(2, '0')).join(''); };
 const toast = m => { note = { m, until: tick + 150 }; };
 function go(p, a, root) { scene = null; if (root) trail = []; else trail.push([page, arg, list]); page = p; arg = a; list = 0; focus = ''; sure = ''; }
 function back() { const p = trail.pop(); if (p) { [page, arg, list] = p; focus = ''; sure = ''; } }
@@ -365,7 +369,7 @@ function btn(id, x, y, w, h, label, fn, on) {
 }
 function price(x, y, n) { t(n, x, y + 1, C.white, 'r'); cowrie(x + 3, y); }
 function head(title, right) {
-  if (!FRONT.has(page) || arg?.career) { const h = hot('cow'); frame(6, 7, 44, 15, C.bg, h && tick % 10 < 5 ? C.gold : C.white); price(33, 10, Math.round(glide('cow', S.cowries, 28, 26))); } if (right) { frame(350, 7, 44, 15, C.bg); t(right, 372, 11); }
+  if (!FRONT.has(page) || arg?.career) { const h = hot('cow'); frame(6, 7, 44, 15, C.bg, h && tick % 10 < 5 ? C.gold : C.white); price(33, 10, Math.round(glide('cow', S.cowries, 28, 26))); if (page === 'hub' || page === 'office') hit('cow', 6, 7, 44, 15, () => go('gift', '')); } if (right) { frame(350, 7, 44, 15, C.bg); t(right, 372, 11); }
   const w = title.length * 16; RETRO.text(g, title, W / 2, 7, '#fffdf2', { size: 2, out: '#04321d' });
   for (const s of [-1, 1]) for (let i = 0; i < 2; i++) { const x = W / 2 + s * (w / 2 + 10 + i * 10) - 3; if (x > 54 && x < 338) mapArt(STAR, x, 14, { '#': i ? C.gold : C.white }); }
 }
@@ -672,6 +676,30 @@ skyline.width=400+EDGE*2;skyline.height=240;
   }
   for(let y=0;y<240;y+=2)rect(X0,y,FULL,1,'#0a07211a');
 }
+// ── CONTROLS: which clip is playing, and the reader's own buttons drawn over it, lit while they are down ──
+let lesson = { tab: 'PASS', id: '', t0: 0 }, film = null;
+const CAMERAS = [['CLOSE', 'BIG PLAYERS', 'BEST FOR SKILLS'], ['NORMAL', 'A BIT OF BOTH', 'THE USUAL VIEW'], ['FAR', 'MORE OF THE PITCH', 'BEST FOR LONG PASSES'], ['PITCH', 'THE WHOLE PITCH', 'NOTHING IS OUT OF SIGHT']];
+const GLYPH = { cross: ['#.....#', '.#...#.', '..#.#..', '...#...', '..#.#..', '.#...#.', '#.....#'], square: ['#######', '#.....#', '#.....#', '#.....#', '#.....#', '#.....#', '#######'], circle: ['..###..', '.#...#.', '#.....#', '#.....#', '#.....#', '.#...#.', '..###..'], triangle: ['...#...', '...#...', '..#.#..', '..#.#..', '.#...#.', '.#...#.', '#######'] };
+const TINT = { cross: '#7fa9ff', square: '#f08ad2', circle: '#ff5f6f', triangle: '#5fe0a0' };
+function knob(x, y, r, down, mark) {   // a round button; down = pressed
+  RETRO.ellipse(g, x, y, r + 1, r + 1, down ? '#fffdf2' : 'rgba(255,253,242,.55)'); RETRO.ellipse(g, x, y, r - 1, r - 1, down ? '#e8b62c' : '#1b2030');
+  if (GLYPH[mark]) mapArt(GLYPH[mark], x - 3, y - 3, { '#': down ? '#10131c' : TINT[mark] }); else t(mark, x + 1, y - 3, down ? '#10131c' : '#fde047');
+}
+function keycap(x, y, w, down, name) { R(x, y, w, 13, down ? '#fffdf2' : '#8b93ab'); R(x + 1, y + 1, w - 2, 11, down ? '#e8b62c' : '#1b2030'); t(name, x + w / 2 + 0.5, y + 3, down ? '#10131c' : C.white); }
+function pads(b, device, id) {
+  const x0 = 116, x1 = 386, y1 = 166;
+  if (device === 'keys') {
+    keycap(x0 + 14, y1 - 28, 13, b.y < 0, 'W'); keycap(x0, y1 - 14, 13, b.x < 0, 'A'); keycap(x0 + 14, y1 - 14, 13, b.y > 0, 'S'); keycap(x0 + 28, y1 - 14, 13, b.x > 0, 'D');
+    if (id === 'sprint') keycap(x1 - 40, y1 - 14, 38, b.sprint, 'SHIFT'); else if (id === 'tackle') keycap(x1 - 16, y1 - 14, 14, b.tackle, 'C'); else if (id === 'switch') keycap(x1 - 26, y1 - 14, 24, b.swap, 'TAB');
+    else { keycap(x1 - 40, y1 - 14, 38, b.shoot, 'SPACE'); keycap(x1 - 40, y1 - 28, 18, b.skill, 'Q'); keycap(x1 - 20, y1 - 28, 18, b.pass, 'E'); }
+    return;
+  }
+  const n = Math.hypot(b.x, b.y) || 1, far = b.sprint && device === 'touch' ? 17 : 9, sx = x0 + 22, sy = y1 - 20;
+  RETRO.ellipse(g, sx, sy, 16, 16, b.sprint && device === 'touch' ? 'rgba(232,182,44,.55)' : 'rgba(16,19,28,.45)'); RETRO.ellipse(g, sx + b.x / n * far, sy + b.y / n * far, 7, 7, '#fffdf2');
+  if (device === 'touch') { knob(x1 - 14, y1 - 14, 12, b.shoot || b.tackle, 'cross'); knob(x1 - 42, y1 - 11, 10, b.pass || b.swap, 'square'); knob(x1 - 27, y1 - 35, 9, b.skill, 'A'); return; }
+  const cx = x1 - 26, cy = y1 - 26; knob(cx, cy + 15, 9, b.shoot || b.skill, 'cross'); knob(cx - 16, cy, 9, b.pass || b.skill, 'square'); knob(cx + 16, cy, 9, b.tackle, 'circle'); knob(cx, cy - 15, 9, b.swap, 'triangle');
+  if (id === 'sprint') { R(cx - 52, y1 - 16, 22, 13, b.sprint ? '#e8b62c' : '#1b2030'); t('R2', cx - 40, y1 - 13, b.sprint ? '#10131c' : C.white); }
+}
 // ── FRONT PAGES: title, menu, club choice, match preview, result, pause ───────
 const FRONT = new Set(['title', 'menu', 'clubs', 'restart', 'result', 'pause', 'controls', 'preview', 'friend', 'code', 'lobby', 'wait', 'gone']);
 const PLACE = { hub: 'CLUB', squad: 'SQUAD', agents: 'MARKET', office: 'OFFICE', trials: 'TRIALS', queue: 'REPORT', menu: 'MENU', friend: 'BACK', title: 'TITLE', clubs: 'TEAMS', pause: 'PAUSE', player: 'PLAYER', welcome: 'CLUB', season: 'SEASON' };
@@ -717,7 +745,7 @@ Object.assign(PAGES, {
       btn('continue', 262, 62, 116, 36, old ? 'CONTINUE >' : 'START CAREER >', () => old ? resume() : go('clubs', { mode: 'career', step: 0 }), true); }
     [['quick', 'QUICK MATCH', 'YOU V COMPUTER', () => go('clubs', { mode: 'quick', step: 0 })], ['two', 'PLAY A FRIEND', hooks.info().touch ? 'EACH ON YOUR|OWN PHONE' : 'ONLINE OR|SAME SCREEN', () => go('friend')], ['new', 'NEW CAREER', 'PICK A|DIFFERENT CLUB', () => go('clubs', { mode: 'career', step: 0 })], ['keys', 'CONTROLS', 'HOW TO PLAY', () => go('controls')]].forEach(([id, n, s, fn], i) => {
       const x = 10 + i * 96; btn(id, x, 128, 92, 62, '', fn); t(n, x + 46, 142, focus === id ? C.edge : C.white); s.split('|').forEach((l, k) => t(l, x + 46, 160 + k * 11, focus === id ? C.edge : C.dim)); });
-    btn('back', 10, 204, 60, 28, '< TITLE', () => go('title', null, true)); if (!focus) focus = 'continue'; backTo = () => go('title', null, true);
+    btn('back', 10, 204, 60, 28, '< TITLE', () => go('title', null, true)); btn('music', 298, 204, 92, 28, 'MUSIC: ' + (hooks.info().music ? 'ON' : 'OFF'), () => hooks.music()); if (!focus) focus = 'continue'; backTo = () => go('title', null, true);
   },
   clubs() {
     const { mode, step, p1 } = arg; head(step ? (mode === 'two' ? 'PLAYER 2' : 'PICK RIVAL') : mode === 'two' ? 'PLAYER 1' : 'PICK CLUB');
@@ -769,6 +797,22 @@ Object.assign(PAGES, {
     btn('open', 10, 94, 186, 46, 'START A MATCH|GET A LINK TO SEND', on ? () => { F.open(); go('lobby', {}); } : null, true); btn('code', 204, 94, 186, 46, 'I HAVE A CODE|JOIN A FRIEND', on ? () => go('code', '') : null);
     btn('same', 10, 148, 380, 40, touch ? 'SAME SCREEN|NEEDS TWO GAMEPADS OR A KEYBOARD' : 'SAME SCREEN|ONE KEYBOARD OR GAMEPADS', () => go('clubs', { mode: 'two', step: 0 })); backBtn(); if (!focus) focus = on ? 'open' : 'same';
   },
+  /** Reached by pressing the cowrie counter. Each code works once in a career. */
+  gift() {
+    const N = 10, add = d => { if (arg.length < N) arg += d; if (arg.length === N) focus = 'use'; }, del = () => { arg = arg.slice(0, -1); }; head('GIFT CODE');
+    const use = async () => {
+      if (!crypto.subtle) return toast('OPEN THE GAME FROM ITS HTTPS ADDRESS');
+      const club = S, h = await giftHash(arg), n = GIFTS[h]; if (page !== 'gift' || S !== club) return;
+      if (!n) { arg = ''; focus = ''; return toast('THAT CODE IS NOT RIGHT'); }
+      if (S.gifts?.includes(h)) return toast('YOU HAVE USED THAT CODE');
+      (S.gifts ??= []).push(h); addCowries(n); save(); back(); toast(`${n} COWRIES FOR YOU!`);
+    };
+    for (const d of typed) d === '<' ? del() : add(d);
+    for (let i = 0; i < N; i++) { const x = 18 + (i % 5) * 34, y = 52 + (i / 5 | 0) * 42; frame(x, y, 28, 34, C.edge, i === arg.length ? C.gold : C.white); if (arg[i]) RETRO.text(g, arg[i], x + 15, y + 9, '#ffe14a', { size: 2 }); }
+    t('EACH CODE WORKS ONCE', 101, 148, C.dim);
+    [...'123456789<0'].forEach((k, i) => { const x = 206 + (i % 3) * 62, y = 38 + (i / 3 | 0) * 40; btn('n' + k, x, y, 58, 36, k === '<' ? 'DELETE' : k, k === '<' ? (arg ? del : null) : arg.length < N ? () => add(k) : null); });
+    btn('use', 330, 158, 58, 36, 'USE', arg.length === N ? use : null, true); backBtn(); if (!focus) focus = 'n5'; if (typed.includes('<')) backTo = () => {};
+  },
   code() {
     const add = d => { if (arg.length < 6) arg += d; if (arg.length === 6) focus = 'join'; }, del = () => { arg = arg.slice(0, -1); }, join = () => { hooks.friend.join(arg); go('lobby', {}); }; head('ENTER CODE');
     for (const d of typed) d === '<' ? del() : add(d);
@@ -815,20 +859,27 @@ Object.assign(PAGES, {
   },
   pause() {
     const m = hooks.info(); head(m.online && hooks.friend.room.by === 'them' ? 'FRIEND PAUSED' : 'PAUSED'); R(0, 40, W, 30, C.edge); RETRO.text(g, `${m.home} ${m.score[0]}-${m.score[1]} ${m.away}`, 200, 51, '#fffdf2');
-    btn('resume', 120, 76, 160, 24, 'RESUME', () => hooks.resume(), true); btn('view', 120, 102, 160, 24, 'CAMERA: ' + m.view, () => hooks.view()); btn('replays', 120, 128, 160, 24, 'GOAL REPLAYS: ' + (m.replays ? 'ON' : 'OFF'), () => hooks.replays()); btn('keys', 120, 154, 160, 24, 'CONTROLS', () => go('controls'));
-    btn('quit', 120, 180, 160, 24, sure === 'quit' ? (m.career ? 'SURE? YOU LOSE 3-0' : 'SURE?') : m.career ? 'FORFEIT MATCH' : 'QUIT TO MENU', () => { if (sure !== 'quit') sure = 'quit'; else { sure = ''; hooks.quit(); } });
+    btn('resume', 120, 74, 160, 20, 'RESUME', () => hooks.resume(), true); btn('view', 120, 96, 160, 20, 'CAMERA: ' + m.view, () => hooks.view()); btn('replays', 120, 118, 160, 20, 'GOAL REPLAYS: ' + (m.replays ? 'ON' : 'OFF'), () => hooks.replays()); btn('music', 120, 140, 160, 20, 'MUSIC: ' + (m.music ? 'ON' : 'OFF'), () => hooks.music()); btn('keys', 120, 162, 160, 20, 'CONTROLS', () => go('controls'));
+    btn('quit', 120, 184, 160, 20, sure === 'quit' ? (m.career ? 'SURE? YOU LOSE 3-0' : 'SURE?') : m.career ? 'FORFEIT MATCH' : 'QUIT TO MENU', () => { if (sure !== 'quit') sure = 'quit'; else { sure = ''; hooks.quit(); } });
     if (m.career) t('LEAVING NOW COUNTS AS A 3-0 DEFEAT', 200, 210, C.dim); if (m.online) t('EITHER OF YOU CAN START IT AGAIN', 200, 210, C.dim); if (!focus) focus = 'resume'; backTo = null;
   },
   controls() {
-    const touch = hooks.info().touch, more = arg === 'skills', chord = touch ? 'A' : 'PASS + SHOOT'; head(more ? 'PASSES AND SKILLS' : 'CONTROLS');
-    if (more) {
-      box(30, 40, 340, 156);
-      [['SKILL MOVE', touch ? 'TAP A WITH THE BALL' : 'Q KEY, OR PASS + SHOOT TOGETHER'], ['', 'CHOPS IT WHERE YOU POINT, THEN SHOOT'], ['FAKE SHOT', 'HOLD SHOOT, THEN ' + (touch ? 'A' : 'ADD PASS')], ['DUMMY', chord + ' AS A PASS ARRIVES'], ['FIRST TIME', 'PASS OR SHOOT BEFORE IT ARRIVES'], ['', 'HIGH BALL: HEADER, VOLLEY, OVERHEAD'], ['', 'WELL TIMED = CLEAN STRIKE'], ['DINK', 'TAP SHOOT TWICE. KEEPER OFF HIS LINE'], ['PLACED', 'SHORT HOLD CLOSE TO GOAL'], ['CLEVER PASSES', 'PICKED FOR YOU: OUTSIDE FOOT,'], ['', 'BACKHEEL, DRAG AND PASS']]
-        .forEach((r, i) => r.forEach((c, k) => t(c, [44, 146][k], 52 + i * 12.6, k ? C.white : C.dim, 'l')));
-      backBtn(); if (!focus) focus = 'back'; return;
+    const m = hooks.info(), device = m.using, touch = device === 'touch', tabs = [...Object.keys(LESSONS), 'CAMERA', 'BUTTONS']; head('CONTROLS'); backBtn(46);
+    tabs.forEach((n, i) => btn('tab' + n, 59 + i * 55.5, 204, 53, 28, n, () => { lesson = { tab: n, id: '', t0: tick }; focus = 'tab' + n; }, lesson.tab === n));
+    if (lesson.tab === 'BUTTONS') {
+      const rows = touch ? [['MOVE', 'LEFT STICK'], ['SPRINT', 'PUSH STICK PAST ITS EDGE'], ['SHOOT', 'X BUTTON. HOLD FOR POWER'], ['TACKLE', 'X BUTTON'], ['PASS', 'SQUARE BUTTON'], ['SWITCH PLAYER', 'SQUARE BUTTON'], ['SKILL MOVE', 'A BUTTON'], ['PLACED SHOT', 'SHORT HOLD CLOSE TO GOAL'], ['CAMERA', 'CAMERA BUTTON'], ['PAUSE', 'OPTIONS']]
+        : [['MOVE', 'WASD', 'LEFT STICK'], ['SPRINT', 'SHIFT', 'R2'], ['SHOOT', 'HOLD SPACE', 'HOLD X'], ['PASS', 'E', 'SQUARE'], ['SKILL MOVE', 'Q', 'SQUARE + X'], ['TACKLE', 'C', 'CIRCLE'], ['SWITCH PLAYER', 'TAB', 'TRIANGLE'], ['PLACED SHOT', 'SHORT HOLD', 'NEAR GOAL'], ['CAMERA', 'V', 'R3'], ['FULL SCREEN', 'F', '-'], ['PAUSE', 'ESC', 'OPTIONS']];
+      box(30, 40, 340, 154); const mine = device === 'pad' ? 2 : 1; if (touch) t('ON SCREEN', 160, 50, '#ffe14a', 'l'); else { ['KEYBOARD', 'GAMEPAD'].forEach((n, i) => t(n, 160 + i * 110, 50, i + 1 === mine ? '#ffe14a' : C.dim, 'l')); }
+      rows.forEach((r, i) => r.forEach((c, k) => t(c, [44, 160, 270][k], 65 + i * 11.6, k === mine ? C.white : C.dim, 'l'))); if (!focus) focus = 'tabBUTTONS'; return;
     }
-    const rows = touch ? [['MOVE', 'LEFT STICK'], ['SHOOT / TACKLE', 'X BUTTON. HOLD FOR POWER'], ['', 'GREEN STRIP: LONG SHOT'], ['PASS / SWITCH', 'SQUARE BUTTON'], ['', 'TAP TWICE: LONG BALL'], ['', 'HOLD: BOUNCE PASS'], ['SPRINT', 'PUSH STICK PAST ITS EDGE'], ['SKILLS', 'FLICK STICK NEAR A DEFENDER'], ['', 'PULL BACK TO DRAG AND TURN'], ['PAUSE', 'OPTIONS']] : [['MOVE', 'WASD', 'LEFT STICK'], ['SHOOT', 'HOLD SPACE', 'HOLD X'], ['', 'GREEN STRIP: LONG SHOT'], ['PASS', 'E', 'SQUARE'], ['', 'TWICE: LONG. HOLD: BOUNCE'], ['SPRINT', 'SHIFT', 'R2'], ['TACKLE', 'C', 'CIRCLE'], ['SWITCH PLAYER', 'TAB', 'TRIANGLE'], ['CAMERA', 'V', 'R3'], ['FULL SCREEN', 'F', '-'], ['PAUSE', 'ESC', 'OPTIONS']];
-    box(30, 40, 340, 150); if (touch) t('ON SCREEN', 160, 50, '#ffe14a', 'l'); else { t('KEYBOARD', 160, 50, '#ffe14a', 'l'); t('GAMEPAD', 270, 50, '#ffe14a', 'l'); } rows.forEach((r, i) => r.forEach((c, k) => t(c, [44, 160, 270][k], 64 + i * (touch ? 12.4 : 11.4), k ? C.white : C.dim, 'l'))); backBtn(); btn('more', 236, 204, 154, 28, 'PASSES AND SKILLS >', () => go('controls', 'skills'), true); if (!focus) focus = 'more';
+    const cam = lesson.tab === 'CAMERA', list = cam ? CAMERAS.map(([n, a, b]) => [n, n, a, b, n]) : LESSONS[lesson.tab], high = cam ? 36 : 29;
+    if (!focus) focus = 'l' + (list.some(l => l[0] === lesson.id) ? lesson.id : cam ? m.view : list[0][0]);
+    const want = focus[0] === 'l' && list.find(l => 'l' + l[0] === focus)?.[0]; if (want && want !== lesson.id) { lesson.id = want; if (!cam) lesson.t0 = tick; }
+    const L = list.find(l => l[0] === lesson.id) ?? list[0], used = cam && m.view === L[0];
+    list.forEach(([id, n], i) => btn('l' + id, 10, 38 + i * (high + 3), 96, high, cam && m.view === id ? n + '|IN USE' : n, () => { if (cam) hooks.setView(id); else lesson.t0 = tick; }, id === L[0]));
+    frame(112, 38, 278, 132, '#10131c'); const c = clip(cam ? 'camera' : L[0]);
+    if (c) { const age = tick - lesson.t0, M = frameOf(c, age); M.star = L[0] === 'fire'; film = { M, cast: c.men, x: 114, y: 40, w: 274, h: 128, see: L[4], over: cam ? null : () => pads(buttons(c, age), device, L[0]) }; } else t('LOADING...', 251, 101, C.dim);
+    t(say(L[2], device), 251, 177, '#ffe14a'); t(cam && !used ? (touch ? 'TAP IT TO USE IT' : 'PRESS IT TO USE IT') : L[3], 251, 190, C.white);
   },
 });
 function coachFace(c, x, y, w, h) { g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); RETRO.sprite(g, 'coach', RETRO.coachLook(c.name, c.who ?? 0, team().colors), 'idle_front', 0, x + w / 2, y + h + 70);
@@ -851,17 +902,22 @@ export function draw(cx, sw, sh, mi, dt = 1) {
   g.setTransform(1, 0, 0, 1, side, 0);
   typed = mi.typed ?? []; tick += dt; step = dt; hits = []; backTo = trail.length ? back : null; g.imageSmoothingEnabled = false; R(0, 0, W, H, C.bg);
   for (let y = 0; y < H; y += 24) for (let x = (y / 24 & 1) * 24 - 48 * Math.ceil(side / 48); x < W + side; x += 48) R(x, y, 24, 24, '#0b7f48');
+  film = null;
   if (scene) drawMoment(); else { const was = page + arg; PAGES[page](); if (page + arg !== was) return draw(cx, sw, sh, {}, 0); }
   drawPops();
   if (note && tick < note.until) { const w = note.m.length * 6 + 18; frame(200 - w / 2, 4, w, 20, '#10131c', C.gold); t(note.m, 200, 11, '#ffe14a'); }
   view = { k, x: Math.round((sw - W * k) / 2), y: Math.round((sh - H * k) / 2) };
   cx.setTransform(1, 0, 0, 1, 0, 0); cx.globalAlpha = 1; cx.imageSmoothingEnabled = false; cx.fillStyle = C.bg; cx.fillRect(0, 0, sw, sh); cx.drawImage(cvs, view.x - side * k, view.y, cvs.width * k, H * k);
+  if (film) {   // painted straight on the screen, so it is as sharp as the match
+    const f = film, page = g; hooks.film(f.M, f.cast, view.x + f.x * k, view.y + f.y * k, f.w * k, f.h * k, f.see, k);
+    if (f.over) { g = cx; cx.setTransform(k, 0, 0, k, view.x, view.y); try { f.over(); } finally { g = page; cx.setTransform(1, 0, 0, 1, 0, 0); } }
+  }
   let run = null; const at = pointer && hits.find(h => pointer.x >= h.x && pointer.x < h.x + h.w && pointer.y >= h.y && pointer.y < h.y + h.h);
   if (pointer) { if (at) focus = at.id; if (pointer.down && at) run = at.fn; pointer = null; }
   const cur = hits.find(h => h.id === focus), dir = mi.left ? [-1, 0] : mi.right ? [1, 0] : mi.up ? [0, -1] : mi.down ? [0, 1] : null;
   if (dir) {
-    const mid = h => [h.x + h.w / 2, h.y + h.h / 2]; let best = cur ? null : hits[0], score = 1e9;
-    if (cur) for (const h of hits) { const [a, b] = mid(cur), [c, d] = mid(h), along = (c - a) * dir[0] + (d - b) * dir[1], off = Math.abs((c - a) * dir[1]) + Math.abs((d - b) * dir[0]); if (along > 3 && off <= along * 2.2 && along + off * 2.5 < score) { score = along + off * 2.5; best = h; } }
+    const mid = h => [h.x + h.w / 2, h.y + h.h / 2]; let best = cur ? null : hits.find(h => h.id !== 'cow'), score = 1e9;
+    if (cur) for (const h of hits) if (h.id !== 'cow') { const [a, b] = mid(cur), [c, d] = mid(h), along = (c - a) * dir[0] + (d - b) * dir[1], off = Math.abs((c - a) * dir[1]) + Math.abs((d - b) * dir[0]); if (along > 3 && off <= along * 2.2 && along + off * 2.5 < score) { score = along + off * 2.5; best = h; } }
     if (best) { focus = best.id; sure = ''; }
   } else if (!run && mi.confirm && cur) run = cur.fn; else if (!run && mi.back && backTo) run = backTo;
   if (run) { hooks.tap?.(); run(); }

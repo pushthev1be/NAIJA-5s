@@ -6,7 +6,9 @@
 // ═══════════════════════════════════════════════════════════════════════════
 import { STYLES, styleOf } from './signatures.js';
 import { PITCH, CANVAS } from './game.config.js';
+import { walkIn } from './walkout.js';
 import STAMP from 'virtual:art';
+export { WALK_IN, ROAR, walkReady } from './walkout.js';
 
 const { x: PX, y: PY, w: PW, h: PH, midX: MX, midY: MY } = PITCH;
 export const INK = '#10131c';
@@ -20,23 +22,31 @@ export const unlean = (x, y) => MX + (x - MX) / widthAt(y);
 const TRACK = 28, TX0 = PX - 106, TX1 = PX + PW + 106, SEEN0 = PX - 228, SEEN1 = PX + PW + 228;   // turf edges; how far the desktop camera looks
 const along = x => Math.round(PX + (x - 28) * PW / 744);   // spreads touchline people over the pitch length
 
-const mkCanvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
-const rgb = h => { h = h.replace('#', ''); if (h.length === 3) h = [...h].map(c => c + c).join(''); const n = parseInt(h, 16); return [n >> 16, n >> 8 & 255, n & 255]; };
+export const mkCanvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+export const rgb = h => { h = h.replace('#', ''); if (h.length === 3) h = [...h].map(c => c + c).join(''); const n = parseInt(h, 16); return [n >> 16, n >> 8 & 255, n & 255]; };
 const lum = h => { const [r, g, b] = rgb(h); return (r * 3 + g * 6 + b) / 2550; };
 export const hash = s => { let h = 7; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return (h ^ h >>> 9) >>> 0; };
 const rnd = seed => () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 
 // ── ATLASES ───────────────────────────────────────────────────────────────────
 const atlas = {}, fileOf = f => `./sprites/retro/${f}?v=${STAMP[f] ?? 0}`;
+export const clipFile = () => fileOf('lessons.json');
 const loadImage = async src => {
   const r = await fetch(src); if (!r.ok) throw new Error('missing ' + src);
   return createImageBitmap(await r.blob());   // unpacked off the main thread
 };
 // One byte per pixel (part * 3 + shade, 0 = empty) instead of a canvas per sheet: phones close pages that hold too much canvas.
 // Read a few rows at a time, one sheet after another: a match opens while this goes on and must not stutter.
-let reader = null, reading = Promise.resolve();
+// Whoever is on screen first goes first: the walk out, then the match.
+let reader = null, reading = false; const waiting = [], TURN = ['card', 'coach', 'crowd', 'face', 'kid', 'entry', 'hero', 'small'], WALK_ART = ['entry', 'kid', 'face']; let walking = false;
+async function readNext() {
+  if (reading) return; reading = true;
+  while (waiting.length) { let k = 0; waiting.forEach((j, i) => { if (j.turn < waiting[k].turn) k = i; }); const [j] = waiting.splice(k, 1); try { j.done(await unpack(j.img)); } catch (e) { j.fail(e); } }
+  reading = false;
+}
+const indexed = (img, set) => new Promise((done, fail) => { const t = TURN.indexOf(set); waiting.push({ img, set, turn: t < 0 ? 9 : t, done, fail }); readNext(); });
 const breathe = () => new Promise(r => setTimeout(r));
-const indexed = img => reading = reading.catch(() => {}).then(async () => {
+const unpack = async img => {
   const w = img.width, h = img.height, out = new Uint8Array(w * h), ROWS = 64; let since = performance.now();
   reader ??= mkCanvas(1, 1).getContext('2d', { willReadFrequently: true });
   for (let y = 0; y < h; y += ROWS) {
@@ -47,7 +57,7 @@ const indexed = img => reading = reading.catch(() => {}).then(async () => {
     for (let k = 0, o = y * w; k < q.length; k += 4, o++) if (q[k + 3]) out[o] = Math.round(q[k] / 12) * 3 + Math.round(q[k + 1] / 80);
   }
   img.close?.(); return { w, px: out };
-});
+};
 // The menus need the portraits and the crowd's own small sheets: well under a megabyte, loaded before the game opens. Match and
 // cutscene sheets (one per head and build) and the star runs (one per head and style) load when somebody needs them: all of them
 // together would be far too much for a phone.
@@ -56,12 +66,12 @@ const sheetNo = lk => lk.build * HEADS + lk.hair, asking = new Map();
 function fetchSheet(set, no) {
   const A = atlas[set]; if (!A || A.sheets[no]) return Promise.resolve();
   const src = fileOf(`${set}-${no}.webp`);
-  if (!asking.has(src)) asking.set(src, loadImage(src).then(indexed).then(sheet => { A.sheets[no] = sheet; }).catch(e => console.warn(e.message)).finally(() => asking.delete(src)));
+  if (!asking.has(src)) asking.set(src, loadImage(src).then(img => indexed(img, set)).then(sheet => { if (sheet && (walking || !WALK_ART.includes(set))) A.sheets[no] = sheet; }).catch(e => console.warn(e.message)).finally(() => asking.delete(src)));
   return asking.get(src);
 }
 /** Everything the menus need. progress(0..1) is told as it comes in. */
 export async function loadArt(progress = () => {}) {
-  const first = { crowd: FANS.map(([hair, build]) => sheetNo({ hair, build })), card: Array.from({ length: HEADS }, (_, h) => h), coach: Array.from({ length: STAFF }, (_, h) => h), small: [], hero: [], styles: [] };
+  const first = { crowd: FANS.map(([hair, build]) => sheetNo({ hair, build })), card: Array.from({ length: HEADS }, (_, h) => h), coach: Array.from({ length: STAFF }, (_, h) => h), small: [], hero: [], entry: [], kid: [], face: [], styles: [] };
   const sets = Object.keys(first), all = sets.length + 1 + sets.reduce((n, k) => n + first[k].length, 0); let done = 0; const tick = () => progress(++done / all);
   const font = Promise.race([document.fonts.load(`8px 'Press Start 2P'`), new Promise(r => setTimeout(r, 3000))]).catch(() => { /* falls back to monospace */ }).then(tick);
   await Promise.all([font, ...sets.map(async n => {
@@ -82,8 +92,19 @@ export async function warm(looks) {
 export function prepare(looks) {
   const keep = new Map([['small', new Set([HEADS])], ['hero', new Set([HEADS])]]), want = (set, no) => (keep.get(set) ?? keep.set(set, new Set()).get(set)).add(no);
   for (const lk of looks) { want('small', sheetNo(lk)); want('hero', sheetNo(lk)); if (lk.style) want('style-' + lk.style, lk.hair); }
-  for (const set in atlas) if (set !== 'card' && set !== 'coach' && set !== 'crowd') atlas[set].sheets.forEach((_, no) => { if (!keep.get(set)?.has(no)) delete atlas[set].sheets[no]; });
+  for (const set in atlas) if (!['card', 'coach', 'crowd', ...WALK_ART].includes(set)) atlas[set].sheets.forEach((_, no) => { if (!keep.get(set)?.has(no)) delete atlas[set].sheets[no]; });
   return Promise.all([...keep].flatMap(([set, nos]) => [...nos].map(no => fetchSheet(set, no))));
+}
+
+/** The walk out has its own drawings: needed for quarter of a minute, then let go. */
+export function prepareWalkOut(looks, best) {
+  dropWalkOut(); walking = true; const want = (set, nos) => Promise.all([...new Set(nos)].map(no => fetchSheet(set, no)));
+  return Promise.all([want('entry', [HEADS, ...looks.map(sheetNo)]), want('kid', [0, 1, 7, 8, 13]), want('face', best.map(lk => lk.hair))]);
+}
+export function dropWalkOut() {
+  walking = false; for (let i = waiting.length; i--;) if (WALK_ART.includes(waiting[i].set)) waiting.splice(i, 1)[0].done(null);
+  for (const set of WALK_ART) if (atlas[set]) atlas[set].sheets = [];
+  for (const k of [...strips.keys()]) if (/^(entry|kid|face)/.test(k)) strips.delete(k);
 }
 
 // ── LOOKS: who wears what ─────────────────────────────────────────────────────
@@ -140,7 +161,7 @@ function strip(set, lk, anim) {
   const key = set + anim + lk.key; let s = strips.get(key);
   if (s) { strips.delete(key); strips.set(key, s); return s; }           // most recently used go to the back
   const styled = set === 'small' && lk.style && atlas['style-' + lk.style]?.anims[anim] ? 'style-' + lk.style : null;
-  const at = set === 'card' || set === 'coach' ? lk.hair : sheetNo(lk), S = atlas[set];
+  const at = set === 'card' || set === 'coach' || set === 'face' ? lk.hair : sheetNo(lk), S = atlas[set];
   if (styled) fetchSheet(styled, lk.hair); if (!S.sheets[at]) fetchSheet(set, at);
   // Not here yet: his ordinary run, or anybody's body, until it is. Never kept.
   const A = styled && atlas[styled].sheets[lk.hair] ? atlas[styled] : S, src = A !== S ? A.sheets[lk.hair] : S.sheets[at] ?? S.sheets[HEADS] ?? S.sheets.find(Boolean), draft = !!(styled && A === S || !styled && !S.sheets[at]);
@@ -149,7 +170,7 @@ function strip(set, lk, anim) {
   if (strips.size >= 600) for (const k of [...strips.keys()].slice(0, 60)) strips.delete(k);
   const [sx, sy, n, w, h, ox, oy] = A.anims[anim];
   s = mkCanvas(w * n, h); const g = s.getContext('2d');
-  const pal = lk.parts.map((c, i) => { const [r, gr, b] = rgb(set !== 'small' && set !== 'crowd' && i === 12 ? '#f4f4f0' : c);   // hero slot 12 = eye whites
+  const pal = lk.parts.map((c, i) => { const [r, gr, b] = rgb(set !== 'small' && set !== 'crowd' && i === 12 && !lk.key.includes('~rim') ? '#f4f4f0' : c);   // hero slot 12 = eye whites
     return i === lk.parts.length - 1 ? [[r, gr, b], [r, gr, b], [r, gr, b]]
     : [[r * .68, gr * .68, b * .76 + 6], [r, gr, b], [r * 1.16 + 10, gr * 1.16 + 10, b * 1.12 + 8]]; });
   const d = g.createImageData(w * n, h), q = d.data;
@@ -159,6 +180,8 @@ function strip(set, lk, anim) {
   g.putImageData(d, 0, 0);
   strips.set(draft ? key + '?' : key, s); return Object.assign(s, { n, w, h, ox, oy });
 }
+/** How far below its last row a picture's ground point is: portraits are cut off long before the feet. */
+export const below = (set, anim) => { const m = atlas[set].anims[anim]; return m[6] - m[4]; };
 export const frameCount = (set, anim) => atlas[set].anims[anim][2];
 /** Every match animation, in an order both phones of a friend match agree on. */
 export const animNames = () => Object.keys(atlas.small.anims).sort();
@@ -359,7 +382,7 @@ export function shadow(g, x, y, r = 7) { ellipse(g, x, y, r, 2, 'rgba(8,28,10,.3
 // ── CUTSCENES ─────────────────────────────────────────────────────────────────
 /** Full-screen scenes stop play; the others are a strip with a small picture. */
 export const FULL_SCENES = new Set(['walkIn', 'goal', 'halfTime', 'fullTime']);
-function backdrop(g, W, H, t, looks, mood, pan = 0) {
+export function backdrop(g, W, H, t, looks, mood, pan = 0) {
   const turf = H - 66; g.fillStyle = '#141828'; g.fillRect(0, 0, W, H);
   for (let y = 26, r = 0; y < turf - 4; y += 13, r++) for (let x = -20 - (pan * .4 % 15) + (r & 1) * 7, i = 0; x < W + 20; x += 15, i++) {
     const h = hash(r * 97 + (i + Math.floor(pan * .4 / 15)) * 13), up = mood > (h % 100) / 110, lk = looks[h % looks.length];
@@ -370,23 +393,27 @@ function backdrop(g, W, H, t, looks, mood, pan = 0) {
   for (let i = -1; i < W / 120 + 2; i++) { const x = Math.round(i * 120 - pan % 120), [m, bg, fg] = ADS[((i + Math.floor(pan / 120)) % ADS.length + ADS.length) % ADS.length]; g.fillStyle = INK; g.fillRect(x, turf - 6, 120, 20); g.fillStyle = bg; g.fillRect(x + 1, turf - 5, 118, 18); text(g, m, x + 60, turf, fg, { out: null }); }
   for (let y = turf + 14; y < H; y += 10) { g.fillStyle = (y - turf) / 10 & 1 ? '#4ba440' : '#419638'; g.fillRect(0, y, W, 10); }
 }
-function caption(g, W, y, title, sub, col) {
+export function caption(g, W, y, title, sub, col) {
   g.fillStyle = 'rgba(8,10,20,.86)'; g.fillRect(0, y, W, 38); g.fillStyle = col; g.fillRect(0, y, W, 2); g.fillRect(0, y + 36, W, 2);
   text(g, title, W / 2, y + 6, col, { size: 2 }); text(g, sub, W / 2, y + 25, '#f4f1e4');
 }
-const hero = (g, lk, a, k, x, y, flip) => { ellipse(g, x, y, 20, 3, 'rgba(8,28,10,.4)'); sprite(g, 'hero', lk, a, k, x, y, flip); };
-// ── THE WALK OUT: tunnel, the whole stadium, the two lines, the line-up ───────
-const SHOTS = [0, 135, 290, 430, 580];
-export const WALK_IN = SHOTS[4];
-const STEP = 3.6, PACE = 1.07;                                   // ticks per walk frame, and the ground one tick covers at that rhythm
+export const hero = (g, lk, a, k, x, y, flip) => { ellipse(g, x, y, 20, 3, 'rgba(8,28,10,.4)'); sprite(g, 'hero', lk, a, k, x, y, flip); };
+// ── FOR THE WALK OUT (walkout.js) ─────────────────────────────────────────────
 const dimmed = new Map();
-const dim = (lk, f, b = 0) => { const k = lk.key + f; if (!dimmed.has(k)) dimmed.set(k, { ...lk, key: k, parts: lk.parts.map(h => '#' + rgb(h).map((v, i) => Math.min(255, Math.round(v * f + (i === 2 ? b : 0))).toString(16).padStart(2, '0')).join('')) }); return dimmed.get(k); };
-const heroAt = (g, lk, a, k, x, y, s, flip) => { g.save(); g.translate(Math.round(x), Math.round(y)); g.scale(s, s); sprite(g, 'hero', lk, a, k, 0, 0, flip); g.restore(); };
-const REF = () => look(0, { build: 1, skin: '#7a4a28', hairCol: '#17110f', shirt: '#f2d21f', trim: '#20232f', shorts: '#20232f', sock: '#20232f' });
-const smooth = u => (u = Math.max(0, Math.min(1, u)), u * u * (3 - 2 * u));
+/** The same man in other colours: f is a brightness, or a function of each colour. extra replaces parts of the look. */
+export function recolour(lk, f, tag, extra = null) {
+  const k = lk.key + '~' + tag; if (dimmed.has(k)) return dimmed.get(k); if (dimmed.size > 400) dimmed.clear();
+  const q = { ...lk, ...extra, key: k }; q.parts = q.parts.map(h => typeof f === 'function' ? f(h) : f === 1 ? h : '#' + rgb(h).map((v, i) => Math.min(255, Math.round(v * f + (i === 2 ? 10 * (1 - f) : 0))).toString(16).padStart(2, '0')).join(''));
+  dimmed.set(k, q); return q;
+}
+export const heroAt = (g, lk, a, k, x, y, s, flip, set = 'hero') => { g.save(); g.translate(Math.round(x), Math.round(y)); g.scale(s, s); sprite(g, set, lk, a, k, 0, 0, flip); g.restore(); };
+/** Is his own sheet of this set here yet? */
+export const has = (set, lk) => !!atlas[set]?.sheets[set === 'face' ? lk.hair : sheetNo(lk)];
+export const REF = () => look(0, { build: 1, skin: '#7a4a28', hairCol: '#17110f', shirt: '#f2d21f', trim: '#20232f', shorts: '#20232f', sock: '#20232f' });
+export const smooth = u => (u = Math.max(0, Math.min(1, u)), u * u * (3 - 2 * u));
 let bowl = null;
 /** The far side of the ground, floor to roof, painted once per fixture: three tiers and thousands of people. */
-function bigStand(W, hc, ac) {
+export function bigStand(W, hc, ac) {
   const key = [W, hc, ac].join(); if (bowl?.key === key) return bowl;
   const H = 420, c = mkCanvas(W + 40, H), g = c.getContext('2d'), r = rnd(41), w = W + 40, m = w / 2; c.key = key;
   for (let y = 0; y < 120; y += 4) { g.fillStyle = `rgb(${8 + y * .10 | 0},${10 + y * .16 | 0},${26 + y * .34 | 0})`; g.fillRect(0, y, w, 4); }
@@ -413,53 +440,12 @@ function bigStand(W, hc, ac) {
   g.fillStyle = INK; g.fillRect(m - 25, 300, 50, 40); g.fillStyle = '#5b6470'; g.fillRect(m - 25, 298, 50, 3); g.fillStyle = '#05070d'; g.fillRect(m - 21, 304, 42, 36); g.fillStyle = '#fff6c9'; g.fillRect(m - 14, 304, 28, 1);
   return bowl = c;
 }
-function lights(g, W, H, t, y0) {                                  // slow searchlights and camera flashes
+export function lights(g, W, H, t, y0) {                                  // slow searchlights and camera flashes
   g.save(); g.globalCompositeOperation = 'lighter';
   for (let i = 0; i < 4; i++) { const x = W * (.12 + i * .253), a = Math.sin(t / 46 + i * 1.9) * .5, L = H * 1.5; g.fillStyle = 'rgba(150,170,255,.055)'; for (const w of [.10, .05]) { g.beginPath(); g.moveTo(x, y0); g.lineTo(x + Math.sin(a - w) * L, y0 + Math.cos(a - w) * L); g.lineTo(x + Math.sin(a + w) * L, y0 + Math.cos(a + w) * L); g.fill(); } }
   g.restore();
 }
-function flashes(g, W, y0, y1, t, n) { for (let i = 0; i < n; i++) { const h = hash(i * 31 + (Math.floor(t / 5) + i * 3 >> 2) * 977); if (h % 5) continue; const x = h % W, y = y0 + (h >>> 7) % (y1 - y0); g.fillStyle = '#fff'; g.fillRect(x - 1, y, 3, 1); g.fillRect(x, y - 1, 1, 3); } }
-function walkIn(g, W, H, c, fansOf) {
-  const { age, home, away } = c, n = SHOTS.findLastIndex(s => age >= s), s = Math.min(3, n), t = age - SHOTS[s], len = SHOTS[s + 1] - SHOTS[s], cxm = Math.round(W / 2), hc = home[0].parts[2], ac = away[0].parts[2], gold = '#ffd84e';
-  if (s === 0) {                                                   // behind them in the dark, walking at the light
-    const u = t / len, e = u * u, ow = Math.round(34 + u * 30 + e * W * .34), oh = Math.round(30 + u * 20 + e * H * .34), hy = Math.round(H * .40), L = cxm - ow, R0 = cxm + ow, top = hy - oh, bot = hy + Math.round(oh * .72);
-    g.fillStyle = '#0b0e18'; g.fillRect(0, 0, W, H);
-    const quad = (a, b, d, f, col) => { g.fillStyle = col; g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.lineTo(...d); g.lineTo(...f); g.fill(); };
-    quad([0, -40], [L, top], [L, bot], [0, H + 60], '#1a2034'); quad([W, -40], [R0, top], [R0, bot], [W, H + 60], '#161b2d'); quad([0, H + 60], [L, bot], [R0, bot], [W, H + 60], '#23293c');
-    for (let i = 0; i < 9; i++) {                                    // lamps, ribs and floor joints slide past
-      const z = ((i - t / 26) % 9 + 9) % 9, k = 1 / (1 + z * .62), X = v => cxm + (v < 0 ? -1 : 1) * (ow + (W * .62 - ow) * k), y0 = top + (-46 - top) * k, y1 = bot + (H + 50 - bot) * k, a = Math.min(1, k * 1.6);
-      g.fillStyle = `rgba(6,8,16,${.75 * a})`; for (const d of [-1, 1]) g.fillRect(Math.round(X(d)), Math.round(y0), Math.max(1, Math.round(5 * k)) * -d, Math.round(y1 - y0));
-      g.fillStyle = `rgba(6,8,16,${.5 * a})`; g.fillRect(Math.round(X(-1)), Math.round(y1), Math.round(X(1) - X(-1)), Math.max(1, Math.round(3 * k)));
-      g.fillStyle = `rgba(255,240,190,${.9 * a})`; const lw = Math.round(34 * k + 3); g.fillRect(cxm - lw, Math.round(y0 + 10 * k), lw * 2, Math.max(1, Math.round(4 * k)));
-      g.fillStyle = hc; g.fillRect(Math.round(X(-1) + 6 * k), Math.round(y0 + (y1 - y0) * .55), Math.round(16 * k), Math.round(5 * k) + 1); g.fillStyle = ac; g.fillRect(Math.round(X(1) - 22 * k), Math.round(y0 + (y1 - y0) * .55), Math.round(16 * k), Math.round(5 * k) + 1);
-    }
-    g.save(); g.beginPath(); g.rect(L, top, ow * 2, bot - top); g.clip(); const b = bigStand(W, hc, ac), z = .42 + u * .4; g.drawImage(b, 0, 90, b.width, 330, cxm - b.width * z / 2, bot - 330 * z + 20, b.width * z, 330 * z); flashes(g, W, top, bot, t, 30); g.fillStyle = `rgba(255,250,225,${.42 - u * .3})`; g.fillRect(L, top, ow * 2, bot - top); g.restore();
-    g.save(); g.globalCompositeOperation = 'lighter'; for (let i = 0; i < 4; i++) { g.fillStyle = 'rgba(255,240,200,.05)'; quad([L - i * 9, bot], [R0 + i * 9, bot], [cxm + ow * (1.7 + i * .35), H], [cxm - ow * (1.7 + i * .35), H], 'rgba(255,240,200,.05)'); } g.restore();
-    for (let i = 4; i >= 0; i--) {                                   // two lines, far to near, dark against the glare
-      const k = 1.45 / (1 + i * .42), y = bot + (H + 34 - bot) * Math.min(1.1, k * .82) , gap = 20 + 34 * k;
-      for (const [d, team] of [[-1, home], [1, away]]) { const x = cxm + d * gap, lk = dim(team[(4 - i) % team.length], .34 + i * .07 + u * .22, 10); ellipse(g, x, y + 1, 17 * k, 3 * k, 'rgba(0,0,0,.45)'); heroAt(g, lk, 'walk_back', t / STEP + i * 5 + (d > 0 ? 8 : 0), x, y, k); }
-    }
-  } else if (s === 1) {                                            // the size of the place: roof first, then down to eleven tiny figures
-    const b = bigStand(W, hc, ac), y = Math.round(smooth((t - 14) / (len - 50)) * (b.height - H)), sx = Math.round(20 + Math.sin(t / 60) * 8);
-    g.drawImage(b, -sx, -y); flashes(g, W, 104 - y, 330 - y, t, 60); lights(g, W, H, t, 84 - y);
-    for (let i = 10; i >= 0; i--) { const go = (t - i * 14) * .56, py = 338 + Math.max(0, go) - y; if (go > 0) for (const [d, team] of [[-1, home], [1, away]]) { const x = cxm + 20 - sx + d * (8 + Math.min(18, go * .35)); g.save(); g.translate(Math.round(x), Math.round(py)); g.scale(.5, .5); ellipse(g, 0, 0, 7, 2, 'rgba(8,28,10,.5)'); sprite(g, 'small', i ? team[(i - 1) % team.length] : REF(), 'walk_front', t / 4 + i * 3, 0, 0); g.restore(); } }
-  } else if (s === 2) {                                            // alongside them: the pace of the camera is the pace of their feet
-    const pan = t * PACE + 260; backdrop(g, W, H, t, [...fansOf('home'), ...fansOf('away')], .8, pan); flashes(g, W, 26, H - 80, t, 26); lights(g, W, H, t, 0);
-    const row = (team, y, off, col) => { for (let i = 6; i >= -1; i--) { const x = W * .68 - i * 62 + off + Math.sin(t / 90) * 6, lk = i < 0 ? REF() : team[i % team.length]; hero(g, lk, 'walk_side', t / STEP + (i + 2) * 5 + off, x, y); if (i < 0 && off === 0) drawBall(g, x + 13, y, 41 + Math.round(Math.abs(Math.sin(t / 29 * Math.PI))), 0); } };
-    row(away, H - 40, 22); row(home, H - 14, 0);
-  } else {                                                         // the line-up
-    const b = bigStand(W, hc, ac), line = [...home].reverse().concat([REF()], away), gap = 38, from = (line.length - 1) * gap / 2, go = smooth(t / (len - 20)), camX = -from * .72 + go * from * 1.44;
-    g.drawImage(b, -20 - Math.round(camX * .05), -(b.height - H)); flashes(g, W, 0, H - 90, t, 40);
-    for (let y = H - 54; y < H; y += 9) { g.fillStyle = (y - H + 54) / 9 & 1 ? '#4ba440' : '#419638'; g.fillRect(0, y, W, 9); }
-    g.fillStyle = 'rgba(255,255,255,.75)'; g.fillRect(0, H - 9, W, 2);
-    line.forEach((lk, i) => { const x = cxm + i * gap - from - camX; if (x > -30 && x < W + 30) hero(g, lk, 'idle_front', t / 14 + i * 3, x, H - 12 + (i & 1)); });
-    lights(g, W, H, t, 0); drawBall(g, cxm + home.length * gap - from - camX, H - 4, 0, 0);
-  }
-  if (s === 3) caption(g, W, 16, c.title, c.sub, '#6effc1'); else if (s === 1 && t > 40) { const a = Math.min(1, (t - 40) / 14); g.globalAlpha = a; text(g, c.sub, cxm, 14, '#f4f1e4'); g.globalAlpha = 1; }
-  g.fillStyle = INK; const bar = s === 3 ? 0 : 10; g.fillRect(0, 0, W, bar); g.fillRect(0, H - bar, W, bar);   // widescreen bars
-  if (age > 40) text(g, 'SHOOT: SKIP', W - 6, H - (bar ? 9 : 12), '#b9bccb', { align: 'right' });
-  const cut = Math.max(0, 1 - t / 8, s === 3 ? 1 - (len - t) / 10 : 0); if (cut > 0) { g.fillStyle = s === 1 && t < 8 ? `rgba(255,250,230,${cut})` : `rgba(10,12,20,${cut})`; g.fillRect(0, 0, W, H); }   // out of the tunnel into white light
-}
+export function flashes(g, W, y0, y1, t, n) { for (let i = 0; i < n; i++) { const h = hash(i * 31 + (Math.floor(t / 5) + i * 3 >> 2) * 977); if (h % 5) continue; const x = h % W, y = y0 + (h >>> 7) % (y1 - y0); g.fillStyle = '#fff'; g.fillRect(x - 1, y, 3, 1); g.fillRect(x, y - 1, 1, 3); } }
 /** c: {kind, age, duration, title, sub, home[], away[], star, team, variant} where home/away/star are looks. */
 export function drawScene(g, W, H, c) {
   const { kind, age: t, home, away } = c, f = H - 18, crowd = [...new Set(fans.slice(0, 60).map(f => f.look))], fansOf = team => fans.filter(f => f.team === team).slice(0, 24).map(f => f.look);
