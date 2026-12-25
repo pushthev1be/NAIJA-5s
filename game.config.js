@@ -639,7 +639,7 @@ export const PASS_INPUT = {
 
 // ── FRIEND MATCHES (online.js, friend.js, server/) ────────────────────────────
 export const ONLINE = {
-  server:   '',      // wss:// address of the go-between, e.g. 'wss://your-service.onrender.com'. Empty: the page is off, except while developing
+  server:   'wss://naija-5s-server.onrender.com',   // the go-between (server/) on Render. Empty: the page is off. While developing, the one on this computer is used
   stun:     ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'],   // only used to find out how to reach each other directly
   wake:     90,      // seconds to keep knocking: a free server needs up to a minute to wake up
   rate:     30,      // pictures of the match sent per second

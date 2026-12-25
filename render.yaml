@@ -1,7 +1,7 @@
 # The go-between for friend matches (server/). The game itself stays the static site it already is.
 services:
   - type: web
-    name: naija-5s-online
+    name: naija-5s-server
     runtime: node
     region: frankfurt        # the closest one to Nigeria
     plan: free               # sleeps when nobody plays; the first match of the day waits about a minute for it

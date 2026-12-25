@@ -8,7 +8,7 @@ import { ONLINE } from './game.config.js';
 const SEAT = 'naija5s-seat', now = () => performance.now();
 const dev = import.meta.env?.DEV;
 /** Where the go-between runs. While developing it is the same computer the page came from. */
-const SERVER = import.meta.env?.VITE_ONLINE_URL || ONLINE.server || (dev ? `ws://${location.hostname}:8787` : '');
+const SERVER = import.meta.env?.VITE_ONLINE_URL || (dev ? `ws://${location.hostname}:8787` : ONLINE.server);
 export const available = () => !!SERVER && 'WebSocket' in window;
 
 export const link = { on: false, role: null, code: '', peer: false, error: '', since: 0, ping: 0, direct: false };
