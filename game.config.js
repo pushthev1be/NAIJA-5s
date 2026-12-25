@@ -892,6 +892,18 @@ export const BALANCE = {
     maxChaseSpeed:   1.95,    // AI never outruns a sprinting human (MOVEMENT.sprint)
     starStrikerPowerShotChance: 0.06,  // per-frame, 3★ strikers in a hot zone
     fireballChance:   0.5,    // chance a 3★ power shot becomes a keeper-beating fireball
+    // Everyone without the ball has a station in the formation. It moves with play, and he goes back to it when his job is done.
+    // px along the pitch from halfway (minus = own half); `up` is how far up the pitch the ball is
+    shape: {
+      on: true,
+      follow: 0.1, turn: 0.08,           // how quickly the stations follow the ball, and change between attack and defence
+      att: { behind: 190, back: [-320, 40], ahead: 205, length: 370 },          // back line this far behind the ball, forwards this far ahead, never closer together than `length`
+      def: { at: -140, slide: 0.42, back: [-370, -50], mid: 145, front: 345 }, // back line at `at` plus a share of the ball's place; midfield and forwards this far in front of it
+      own: 0.35,                         // how much of the club's own formation shows in the stations
+      cover: 0.35,                       // a neighbour out of place: the men beside him close this share of the gap
+      leash: 95, mark: 110,              // px a marker follows a man from his station; how near his station a man must come to be picked up
+      stray: 60, pull: 0.45,             // px a man may leave his station for free to offer a short pass, and what each px more costs
+    },
     // How your own team moves when you have the ball.
     mates: {
       on: true,

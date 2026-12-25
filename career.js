@@ -356,7 +356,7 @@ export const show = (p, a) => go(p, a, true);
 export const open = () => page === 'title' || page === 'pause';
 const pageName = () => page;
 export { pageName as page };
-const GIFTS = { 'b837818db9230e97d713a927f0a2607fdbf794ca5523c1f13b700f40475801ab': 100 };   // only the scrambled form of a code is kept here, so reading this file does not give it away
+const GIFTS = { 'b837818db9230e97d713a927f0a2607fdbf794ca5523c1f13b700f40475801ab': 100, '9a0a7e995335971d0906a2cc259db8a3328a87d19f2ec6c5990be8866a8e2728': 200 };   // only the scrambled form of a code is kept here, so reading this file does not give it away
 const giftHash = async code => { const B = new TextEncoder(), key = await crypto.subtle.importKey('raw', B.encode(code), 'PBKDF2', false, ['deriveBits']);
   return [...new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: B.encode('naija5s-gift'), iterations: 300000 }, key, 256))].map(b => b.toString(16).padStart(2, '0')).join(''); };
 const toast = m => { note = { m, until: tick + 150 }; };

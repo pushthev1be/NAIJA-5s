@@ -1964,6 +1964,35 @@ function aiPass(p,mates,urgent=false){
   });
 }
 
+// STATIONS: where each man belongs in the formation at this moment (BALANCE.cpu.shape). He leaves it to press, mark, run or
+// offer a pass, and the men beside him close part of the gap until he is back.
+const ROWS=[['lb','cb','rb'],['lcm','cm','rcm'],['lw','st','rw']], STANDARD=Object.fromEntries(ALL_TEAMS[0].formation.map(f=>[f.role,f]));
+const station={home:null,away:null};
+function setStations(players,opps,side,dt){
+  const S=BALANCE.cpu.shape, team=players[0].team, c=ball.owner||ball.passTo||ball, T=station[team]??={x:c.x,y:c.y,have:0};
+  const k=Math.min(1,S.follow*dt); T.x+=(c.x-T.x)*k; T.y+=(c.y-T.y)*k;
+  if(c!==ball)T.have+=((c.team===team?1:0)-T.have)*Math.min(1,S.turn*dt);   // a loose ball changes nothing yet
+  const up=side*(T.x-MX), sy=T.y-MY, A=S.att, D=S.def, h=T.have;
+  const ab=clamp(up-A.behind,...A.back), af=Math.max(ab+A.length,Math.min(up+A.ahead,lastLine(opps,side)-14)), am=clamp(up-30,ab+110,af-110);
+  const db=Math.min(clamp(D.at+up*D.slide,...D.back),Math.max(up-30,D.back[0])), dm=db+D.mid, df=db+D.front;
+  for(const p of players){
+    const l=ROWS.findIndex(q=>q.includes(p.role)); if(l<0){p.slot=null;continue;}
+    const flank=/^l/.test(p.role)?-1:/^r/.test(p.role)?1:0, near=flank*sy>24, std=STANDARD[p.role];
+    const ax=[ab+(near&&up>0?120:0),am+(!flank?-55:near?0:35),af-(flank?20:0)][l], dx=[db,dm-(flank?0:18),df-(flank?45:0)][l];
+    const ay=flank*[150,80,near?157:125][l]*SY+sy*(l===2?(flank?0:-.2):l===1?.32:flank?0:.25), dy=flank*[116,64,122][l]*SY+sy*[.34,.4,.24][l];
+    const ox=(side*(p.hx-MX)-std.rx*PW/2)*S.own, oy=(p.hy-MY-std.ry*PH/2)*S.own;
+    p.slot={x:clamp(MX+side*(lerp(dx,ax,h)+ox),PX+22,PX+PW-22),y:clamp(MY+lerp(dy,ay,h)+oy,PY+22,PY+PH-22)};
+  }
+  const gone=players.filter(p=>p.slot&&(p.controlled||p.pressing||p.dash||p===ball.owner||p.fall)&&dst(p,p.slot)>70).map(p=>({p,s:{...p.slot},l:ROWS.findIndex(q=>q.includes(p.role))}));
+  for(const g of gone){
+    for(const p of players)if(p.slot&&p!==g.p&&ROWS[g.l].includes(p.role)&&!gone.some(q=>q.p===p)&&(p.role==='cb'||p.role==='cm'||p.role==='st'||/cb|cm$|st/.test(g.p.role)&&ROWS[g.l][1]===g.p.role)){
+      p.slot.y+=(g.s.y-p.slot.y)*S.cover;p.slot.x+=(g.s.x-p.slot.x)*S.cover;
+    }
+    if(g.l===0&&side*(g.p.x-g.s.x)>90){const m=players.find(p=>p.role==='cm'); if(m&&!gone.some(q=>q.p===m)){m.slot.x+=(g.s.x-m.slot.x)*.5;m.slot.y+=(g.s.y-m.slot.y)*.3;}}   // a defender has gone forward: the holding midfielder drops in
+  }
+}
+// Go there, but no further than this from the station.
+function onLeash(p,x,y,r){const dx=x-p.slot.x, dy=y-p.slot.y, d=Math.hypot(dx,dy);return d>r?[p.slot.x+dx/d*r,p.slot.y+dy/d*r]:[x,y];}
 // Push the lines up together. Only the near fullback overlaps.
 function supportTarget(p,carrier,side){
   const flank=Math.abs(p.hy-MY)<20&&p.role==='cb'?0:p.hy<MY?-1:1;   // the centre-back stays central
@@ -1976,6 +2005,7 @@ function supportTarget(p,carrier,side){
     if(p.role==='cm')return [carrier.x+side*210,MY];
     return [p.hx,p.hy];
   }
+  if(p.slot)return [p.slot.x,p.slot.y];
   switch(p.role){
     case 'st':{
       const H=BALANCE.cpu.mates, opps=p.team==='home'?away:home;
@@ -2002,7 +2032,7 @@ function findSpace(p,x,y,players,opps,side){
   for(const[ox,oy]of[[0,0],[36,0],[-36,0],[0,38],[0,-38],[28,28],[28,-28],[-28,28],[-28,-28],[62,0],...(BALANCE.cpu.mates.on&&(p.team==='home'||p2Mode)?BALANCE.cpu.mates.roam:[])]){
     const s={x:clamp(inZone(p,x+side*ox,side),PX+22,PX+PW-22),y:clamp(y+oy,PY+18,PY+PH-18)};
     const mate=Math.min(...players.map(m=>m===p?99:dst(m,s)));
-    const v=Math.min(62,...opps.map(o=>dst(o,s)))+(passLaneBlocked(ball,s,opps)?0:46)-Math.hypot(ox,oy)*0.3-Math.max(0,52-mate)*0.8+side*(s.x-x)*0.12-dst(p,s)*0.06;
+    const v=Math.min(62,...opps.map(o=>dst(o,s)))+(passLaneBlocked(ball,s,opps)?0:46)-Math.hypot(ox,oy)*(p.slot?0.5:0.3)-Math.max(0,52-mate)*0.8+side*(s.x-x)*0.12-dst(p,s)*0.06;
     if(v>top){top=v;best=[s.x,s.y];}
   }
   p.spot=best;p.spotUntil=fxT+22+Math.random()*16;
@@ -2039,7 +2069,7 @@ function helpCarrier(c,players,opps,side){
     }
   }
   // two men stay near enough for a simple pass, on a side you can see
-  const near=out.filter(m=>!onRun(m)&&(H.backsShow||!deep(m)||deep(c))).sort((a,b)=>dst(a,c)-dst(b,c)).slice(0,2);
+  const near=out.filter(m=>!onRun(m)&&(H.backsShow||!deep(m)||deep(c))).sort((a,b)=>dst(a,c)+(a.slot?dst(a.slot,c):0)-dst(b,c)-(b.slot?dst(b.slot,c):0)).slice(0,2);
   for(const m of out)if(!near.includes(m))m.show=null;
   for(const m of near){
     if(m.show&&fxT<m.show.until&&dst(m.show,c)>H.short[0]*.7&&dst(m.show,c)<H.short[1]*1.35&&!passLaneBlocked(ball,m.show,opps))continue;
@@ -2047,7 +2077,7 @@ function helpCarrier(c,players,opps,side){
     for(let i=0;i<12;i++)for(const r of H.short){
       const a=i*Math.PI/6, s={x:clamp(inZone(m,c.x+Math.cos(a)*r,side),PX+24,PX+PW-24),y:clamp(c.y+Math.sin(a)*r,PY+20,PY+PH-20)};
       if(dst(s,c)<H.short[0]*.7)continue;
-      const v=roomAt(s,opps)+(passLaneBlocked(ball,s,opps)?0:60)-dst(m,s)*.45+side*(s.x-c.x)*H.forward-(other?Math.max(0,95-dst(other,s))*.8:0)-players.reduce((t,q)=>t+(q===m||q===c?0:Math.max(0,48-dst(q,s))*.6),0);
+      const v=roomAt(s,opps)+(passLaneBlocked(ball,s,opps)?0:60)-dst(m,s)*.45-(m.slot?Math.max(0,dst(m.slot,s)-BALANCE.cpu.shape.stray)*BALANCE.cpu.shape.pull:0)+side*(s.x-c.x)*H.forward-(other?Math.max(0,95-dst(other,s))*.8:0)-players.reduce((t,q)=>t+(q===m||q===c?0:Math.max(0,48-dst(q,s))*.6),0);
       if(v>top){top=v;best=s;}
     }
     if(best)m.show={...best,until:fxT+34+Math.random()*16};
@@ -2074,16 +2104,16 @@ function defensiveShape(players,opps,side){
   const c=ball.owner, marks=new Map();
   if(c.role==='gk')return{press:null,cover:null,marks};   // let the keeper play
   const out=players.filter(m=>m.role!=='gk');
-  const cost=m=>dst(m,ball)+(m.fall?400:0)+(m.feinted?85:0)+(m.missT>0?60:0)+(m.role==='cb'?16:0)-(m.pressing?18:0)+Math.abs(inZone(m,ball.x,side,40)-ball.x)*2;
+  const cost=m=>dst(m,ball)+(m.fall?400:0)+(m.feinted?85:0)+(m.missT>0?60:0)+(m.role==='cb'?16:0)-(m.pressing?18:0)+(m.slot?dst(m.slot,ball)*.3:0)+Math.abs(inZone(m,ball.x,side,40)-ball.x)*2;
   const [press,...rest]=[...out].sort((a,b)=>cost(a)-cost(b));
   const free=rest.filter(m=>!m.controlled);
   const cover=free.find(m=>dst(m,ball)<150&&Math.abs(inZone(m,ball.x,side,20)-ball.x)<50)??null;
   if(cover)free.splice(free.indexOf(cover),1);
   const danger=o=>side*(o.x-MX)+Math.abs(o.y-MY)*.38;
   for(const runner of opps.filter(o=>o!==c&&o.role!=='gk').sort((a,b)=>danger(a)-danger(b)).slice(0,5)){
-    const near=free.filter(m=>dst(m,runner)<BALANCE.cpu.markRange&&Math.abs(inZone(m,runner.x,side)-runner.x)<20);
+    const near=free.filter(m=>dst(m,runner)<BALANCE.cpu.markRange&&(!m.slot||dst(m.slot,runner)<BALANCE.cpu.shape.mark)&&Math.abs(inZone(m,runner.x,side)-runner.x)<20);
     if(!near.length)continue;
-    const marker=near.reduce((a,b)=>dst(a,runner)<dst(b,runner)?a:b);
+    const reach=m=>dst(m,runner)+(m.slot?dst(m.slot,runner):0), marker=near.reduce((a,b)=>reach(a)<reach(b)?a:b);
     marks.set(marker,runner); free.splice(free.indexOf(marker),1);
   }
   return {press,cover,marks};
@@ -2282,6 +2312,7 @@ function aiUpdate(players,opps,dt){
   const{bold,push}=drive[isHome?'home':'away'];
   const comeback=CPU.comebackBoost&&deficit>=3;
   const comebackMult=comeback?Math.min(2.4,1+deficit*0.30):1.0;
+  if(CPU.shape.on)setStations(players,opps,d2,dt);else for(const p of players)p.slot=null;
   const shape=opps.includes(ball.owner)?defensiveShape(players,opps,d2):null;
   const receiving=players.includes(ball.passTo)?ball.passTo:null;
   const looseTarget=ball.land&&ball.z>8?meetPoint(ball,0):{x:ball.x+ball.vx*6,y:ball.y+ball.vy*6};
@@ -2332,7 +2363,7 @@ function aiUpdate(players,opps,dt){
     const fatigueMult=p.stamina<ST.fatigueBelow?ST.fatigueMult:1;
     const basSpd=WALK*MV.aiPace*sbMult*fatigueMult*rate(p,'pace');
     const spd   =p.feinted?basSpd*BALANCE.feint.speedMult:basSpd;
-    let tx=p.hx, ty=p.hy;
+    let tx=p.slot?.x??p.hx, ty=p.slot?.y??p.hy;
     let reactionBoost=1; // set inside opHas press block for high-steal defenders
 
     if(p.act&&!p.act.done){
@@ -2480,10 +2511,10 @@ function aiUpdate(players,opps,dt){
         const back=lerp(62,14,push); tx=c.x+gx*back;ty=c.y+gy*back;   // chasing the game: two go to the ball
         if(push>0.4)aiTackle(p);if(dst(p,{x:tx,y:ty})>30)reactionBoost=1.15;
       }else if(runner){
-        tx=runner.x-d2*28;ty=runner.y+(ball.y-runner.y)*.18;if(d2*(p.x-tx)>14&&mates)reactionBoost=1.2;
+        tx=runner.x-d2*28;ty=runner.y+(ball.y-runner.y)*.18;if(p.slot)[tx,ty]=onLeash(p,tx,ty,CPU.shape.leash);if(d2*(p.x-tx)>14&&mates)reactionBoost=1.2;
       }else{
-        tx=p.hx+(ball.x-MX)*.34;
-        ty=p.hy*.72+ball.y*.28;
+        if(!p.slot){tx=p.hx+(ball.x-MX)*.34;ty=p.hy*.72+ball.y*.28;}
+        else if(dst(p,p.slot)>80)reactionBoost=1.12;
         if(mates&&fxT-offBall[p.team].had<CPU.mates.recover&&d2*(p.x-tx)>20)reactionBoost=1.25;   // just lost it: get back
       }
     } else if(p===hunter&&!(ball.passTo&&opps.includes(ball.passTo)&&ball.passT<22)){   // a pass takes a moment to read
